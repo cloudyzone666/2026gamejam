@@ -39,6 +39,8 @@ namespace CardCards.Battle
             pinned = pin;
             openedFrame = Time.frameCount;
             panel.gameObject.SetActive(true);
+            // The tooltip container shares the Canvas with the run HUD and its panels.
+            transform.SetAsLastSibling();
             panel.SetAsLastSibling();
             lastPosition = position;
             RefreshContent(title, body);

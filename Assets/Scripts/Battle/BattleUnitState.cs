@@ -14,6 +14,7 @@ namespace CardCards.Battle
         private int intentIndex;
 
         public string Name { get; }
+        public AllyDefinition SourceDefinition { get; }
         public Sprite Portrait { get; }
         public bool IsEnemy { get; }
         public int CurrentHealth { get; private set; }
@@ -22,6 +23,9 @@ namespace CardCards.Battle
         public int MaxArmor { get; private set; }
         public int AttackRange { get; }
         public int Attack { get; private set; }
+        public int Defense { get; private set; }
+        public int Support { get; private set; }
+        public SkillDefinition EquippedSkill { get; private set; }
         public int StandbyDamage => IsEnemy ? 0 : GetStandbyDamage();
         public bool HasUsedStandby { get; private set; }
         public bool HasChangedFormThisTurn { get; private set; }
@@ -37,9 +41,10 @@ namespace CardCards.Battle
         public IReadOnlyList<BuffDefinition> Buffs { get; }
         public IReadOnlyList<InventoryGridState> EquipmentGrids => equipmentGrids;
 
-        public BattleUnitState(AllyDefinition source)
+        public BattleUnitState(AllyDefinition source, bool includeStartingEquipment = true)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
+            SourceDefinition = source;
             Name = source.name;
             Portrait = source.portrait;
             IsEnemy = false;
@@ -58,7 +63,7 @@ namespace CardCards.Battle
                 new InventoryGridState(1, 1, "身着", EquipmentSlotKind.Worn, this),
                 new InventoryGridState(1, 1, "佩戴", EquipmentSlotKind.Accessory, this)
             };
-            if (source.startingEquipment != null)
+            if (includeStartingEquipment && source.startingEquipment != null)
                 foreach (EquipmentDefinition equipment in source.startingEquipment)
                     AddStartingEquipment(equipment);
             RecalculateStats();
@@ -145,6 +150,8 @@ namespace CardCards.Battle
                 armorBonus += end.armor;
             }
             Attack = GetAttack(CurrentForm);
+            Defense = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialDefense * CurrentForm.defenseMultiplier));
+            Support = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialSupport * CurrentForm.supportMultiplier));
             MaxHealth = Mathf.Max(1, Mathf.FloorToInt((baseHealth + healthBonus) * CurrentForm.healthMultiplier));
             MaxArmor = Mathf.Max(0, Mathf.FloorToInt((baseArmor + armorBonus) * CurrentForm.armorMultiplier));
             CurrentHealth = Mathf.Min(CurrentHealth, MaxHealth);
@@ -153,13 +160,61 @@ namespace CardCards.Battle
 
         internal int GetAttack(FormDefinition form)
         {
+            return GetAttack(form, IsRotated);
+        }
+
+        internal int GetAttack(FormDefinition form, bool rotated)
+        {
             int bonus = 0;
             foreach (EquipmentInstance item in GetEquippedItems())
             {
-                EquipmentEndDefinition end = GetEquipmentEnd(item);
+                EquipmentEndDefinition end = rotated ? item.Definition.bottom : item.Definition.top;
                 if (end != null) bonus += end.attack;
             }
             return Mathf.Max(1, Mathf.FloorToInt((form.initialAttack + bonus) * form.attackMultiplier));
+        }
+
+        public bool CanEquipSkill(SkillDefinition skill, out string error)
+        {
+            if (IsEnemy || !IsAlive) { error = "只能给存活的我方角色装配技能。"; return false; }
+            if (skill == null) { error = "技能不存在。"; return false; }
+            if (!skill.TryValidate(out error)) return false;
+            if (!string.IsNullOrEmpty(skill.requiredProfession) &&
+                skill.requiredProfession != FrontTop.professionId && skill.requiredProfession != FrontBottom.professionId)
+            {
+                error = $"{Name} 的正面职业不符合 {skill.displayName} 的装配要求。";
+                return false;
+            }
+            error = string.Empty;
+            return true;
+        }
+
+        public bool TryEquipSkill(SkillDefinition skill, out string error)
+        {
+            if (!CanEquipSkill(skill, out error)) return false;
+            EquippedSkill = skill;
+            return true;
+        }
+
+        // Loading restores resources after equipment and form-dependent maxima are rebuilt.
+        // No healing or resurrection is performed at an encounter boundary.
+        public void RestorePersistentState(int health, int armor, bool isBack, bool isRotated, SkillDefinition skill)
+        {
+            if (IsEnemy) throw new InvalidOperationException("只能恢复我方局内状态。");
+            if (skill != null)
+            {
+                if (!skill.TryValidate(out string error)) throw new ArgumentException(error);
+                if (!string.IsNullOrEmpty(skill.requiredProfession) &&
+                    skill.requiredProfession != FrontTop.professionId && skill.requiredProfession != FrontBottom.professionId)
+                    throw new ArgumentException("存档技能不符合正面职业要求。");
+            }
+            IsBack = isBack;
+            IsRotated = isRotated;
+            EquippedSkill = skill;
+            RecalculateStats();
+            CurrentHealth = Mathf.Clamp(health, 0, MaxHealth);
+            CurrentArmor = Mathf.Clamp(armor, 0, MaxArmor);
+            ResetTurn();
         }
 
         internal IEnumerable<EquipmentInstance> GetEquippedItems()
@@ -203,6 +258,17 @@ namespace CardCards.Battle
                 EquipmentEndDefinition end = GetEquipmentEnd(item);
                 if (end != null) total += SumDamage(end.standby, Attack);
             }
+            if (EquippedSkill != null)
+                foreach (SkillTriggerDefinition trigger in EquippedSkill.triggers)
+                {
+                    if (trigger.action != BattleActionKind.Standby) continue;
+                    foreach (int index in trigger.effectIndices)
+                    {
+                        SkillEffectDefinition effect = EquippedSkill.effects[index];
+                        if (effect.kind == EffectKind.Damage)
+                            total += Mathf.Max(0, Mathf.FloorToInt(Attack * effect.scaling)) * (1 + effect.additionalRepeats);
+                    }
+                }
             return total;
         }
 
@@ -221,7 +287,9 @@ namespace CardCards.Battle
             if (source == null) throw new ArgumentException("角色的三种形态必须全部配置。");
             return new FormDefinition
             {
-                name = source.name, initialAttack = source.initialAttack,
+                name = source.name, professionId = source.professionId, initialAttack = source.initialAttack,
+                initialDefense = source.initialDefense, initialSupport = source.initialSupport,
+                defenseMultiplier = source.defenseMultiplier, supportMultiplier = source.supportMultiplier,
                 attackMultiplier = source.attackMultiplier, healthMultiplier = source.healthMultiplier,
                 armorMultiplier = source.armorMultiplier, standby = CopyEffects(source.standby),
                 rotation = CopyEffects(source.rotation), flip = CopyEffects(source.flip)

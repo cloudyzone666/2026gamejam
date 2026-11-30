@@ -1,0 +1,1865 @@
+{
+  "schemaVersion": 1,
+  "status": "draft-not-approved",
+  "date": "2026-11-27",
+  "notes": [
+    "All added numbers, class mappings, encounter patterns and tier pacing are proposals for review, not approved balance.",
+    "Existing 4 allies, health, AP, attack and range rules are retained. Back form does not grant equipment eligibility.",
+    "Zero targetCount means all valid targets. extraRepeats is additional, not total repeats. Effects are priced once per effects index even when multiple triggers refer to it.",
+    "No STATUS or additive amount is introduced for skills. Equipment effects retain existing formulas.",
+    "2026-11-29 confirmed: restore original Unity profession terms, then equipment, then skills. Skills read the pre-action current form; all effects resolve before rotation or flip.",
+    "Reward after the final Boss is still resolved before the clear screen.",
+    "Target duration 30-40 minutes is a playtest goal, not a validated result."
+  ],
+  "classMapping": [
+    {
+      "formName": "剑士",
+      "skillClass": "melee",
+      "baseDefense": 4,
+      "baseSupport": 4,
+      "defenseMultiplier": 1.0,
+      "supportMultiplier": 1.0
+    },
+    {
+      "formName": "守卫",
+      "skillClass": "shield",
+      "baseDefense": 8,
+      "baseSupport": 4,
+      "defenseMultiplier": 1.0,
+      "supportMultiplier": 1.0
+    },
+    {
+      "formName": "镜影",
+      "skillClass": "ranged",
+      "baseDefense": 4,
+      "baseSupport": 6,
+      "defenseMultiplier": 1.0,
+      "supportMultiplier": 1.0
+    }
+  ],
+  "skills": [
+    {
+      "id": "melee_1",
+      "displayName": "裂击",
+      "skillClass": "melee",
+      "tier": 1,
+      "budget": 50,
+      "expectedCost": 48,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 1,
+          "scaling": 0.8,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0
+          ]
+        },
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "melee_2",
+      "displayName": "回锋",
+      "skillClass": "melee",
+      "tier": 2,
+      "budget": 75,
+      "expectedCost": 72,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 1,
+          "scaling": 1.4,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "melee_3",
+      "displayName": "双刃",
+      "skillClass": "melee",
+      "tier": 3,
+      "budget": 100,
+      "expectedCost": 96,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 2,
+          "scaling": 1.4,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "melee_4",
+      "displayName": "骤雨连斩",
+      "skillClass": "melee",
+      "tier": 4,
+      "budget": 125,
+      "expectedCost": 120,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 1,
+          "scaling": 1.4,
+          "extraRepeats": 2
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "melee_5",
+      "displayName": "回旋断阵",
+      "skillClass": "melee",
+      "tier": 5,
+      "budget": 150,
+      "expectedCost": 150,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 0,
+          "scaling": 1.5,
+          "extraRepeats": 1
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ranged_1",
+      "displayName": "定点射击",
+      "skillClass": "ranged",
+      "tier": 1,
+      "budget": 50,
+      "expectedCost": 48,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 1,
+          "scaling": 0.9,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ranged_2",
+      "displayName": "双星",
+      "skillClass": "ranged",
+      "tier": 2,
+      "budget": 75,
+      "expectedCost": 75,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 2,
+          "scaling": 1.1,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ranged_3",
+      "displayName": "散射",
+      "skillClass": "ranged",
+      "tier": 3,
+      "budget": 100,
+      "expectedCost": 99,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 0,
+          "scaling": 1.1,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ranged_4",
+      "displayName": "全域压制",
+      "skillClass": "ranged",
+      "tier": 4,
+      "budget": 125,
+      "expectedCost": 114,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 0,
+          "scaling": 1.3,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ranged_5",
+      "displayName": "流星追击",
+      "skillClass": "ranged",
+      "tier": 5,
+      "budget": 150,
+      "expectedCost": 147,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 0,
+          "scaling": 1.5,
+          "extraRepeats": 1
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shield_1",
+      "displayName": "并肩护卫",
+      "skillClass": "shield",
+      "tier": 1,
+      "budget": 50,
+      "expectedCost": 48,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 2,
+          "scaling": 0.6,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shield_2",
+      "displayName": "坚壁",
+      "skillClass": "shield",
+      "tier": 2,
+      "budget": 75,
+      "expectedCost": 72,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 1,
+          "scaling": 1.4,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shield_3",
+      "displayName": "双重屏障",
+      "skillClass": "shield",
+      "tier": 3,
+      "budget": 100,
+      "expectedCost": 99,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 2,
+          "scaling": 1.5,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shield_4",
+      "displayName": "阵地固守",
+      "skillClass": "shield",
+      "tier": 4,
+      "budget": 125,
+      "expectedCost": 120,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 0,
+          "scaling": 1.0,
+          "extraRepeats": 1
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shield_5",
+      "displayName": "不破壁",
+      "skillClass": "shield",
+      "tier": 5,
+      "budget": 150,
+      "expectedCost": 150,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 0,
+          "scaling": 1.5,
+          "extraRepeats": 1
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "support_1",
+      "displayName": "照料",
+      "skillClass": "support",
+      "tier": 1,
+      "budget": 50,
+      "expectedCost": 48,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 1,
+          "scaling": 0.9,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "support_2",
+      "displayName": "联结疗愈",
+      "skillClass": "support",
+      "tier": 2,
+      "budget": 75,
+      "expectedCost": 75,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 2,
+          "scaling": 1.1,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "support_3",
+      "displayName": "双生回响",
+      "skillClass": "support",
+      "tier": 3,
+      "budget": 100,
+      "expectedCost": 96,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 2,
+          "scaling": 1.3,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "support_4",
+      "displayName": "回春",
+      "skillClass": "support",
+      "tier": 4,
+      "budget": 125,
+      "expectedCost": 123,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 0,
+          "scaling": 1.5,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "support_5",
+      "displayName": "生命潮汐",
+      "skillClass": "support",
+      "tier": 5,
+      "budget": 150,
+      "expectedCost": 150,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 0,
+          "scaling": 1.5,
+          "extraRepeats": 1
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "universal_1",
+      "displayName": "稳阵",
+      "skillClass": "universal",
+      "tier": 1,
+      "budget": 50,
+      "expectedCost": 48,
+      "effects": [
+        {
+          "kind": "GainArmor",
+          "targetCount": 1,
+          "scaling": 0.5,
+          "extraRepeats": 0
+        },
+        {
+          "kind": "Heal",
+          "targetCount": 1,
+          "scaling": 0.7,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "universal_2",
+      "displayName": "凝息",
+      "skillClass": "universal",
+      "tier": 2,
+      "budget": 75,
+      "expectedCost": 75,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 1,
+          "scaling": 1.3,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Standby",
+          "effectIndices": [
+            0
+          ]
+        },
+        {
+          "action": "Flip",
+          "effectIndices": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "universal_3",
+      "displayName": "进退",
+      "skillClass": "universal",
+      "tier": 3,
+      "budget": 100,
+      "expectedCost": 96,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 1,
+          "scaling": 0.9,
+          "extraRepeats": 0
+        },
+        {
+          "kind": "GainArmor",
+          "targetCount": 1,
+          "scaling": 1.2,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "universal_4",
+      "displayName": "援阵",
+      "skillClass": "universal",
+      "tier": 4,
+      "budget": 125,
+      "expectedCost": 123,
+      "effects": [
+        {
+          "kind": "Heal",
+          "targetCount": 2,
+          "scaling": 0.8,
+          "extraRepeats": 0
+        },
+        {
+          "kind": "GainArmor",
+          "targetCount": 2,
+          "scaling": 0.9,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0
+          ]
+        },
+        {
+          "action": "Flip",
+          "effectIndices": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "universal_5",
+      "displayName": "同心",
+      "skillClass": "universal",
+      "tier": 5,
+      "budget": 150,
+      "expectedCost": 150,
+      "effects": [
+        {
+          "kind": "Damage",
+          "targetCount": 0,
+          "scaling": 0.7,
+          "extraRepeats": 0
+        },
+        {
+          "kind": "Heal",
+          "targetCount": 0,
+          "scaling": 0.7,
+          "extraRepeats": 0
+        }
+      ],
+      "triggers": [
+        {
+          "action": "Rotate",
+          "effectIndices": [
+            0,
+            1
+          ]
+        }
+      ]
+    }
+  ],
+  "rewardTiers": [
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    5,
+    5
+  ],
+  "encounters": [
+    {
+      "battleIndex": 1,
+      "variant": "A",
+      "id": "floor_1_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            2,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            2,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            2,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 1,
+      "variant": "B",
+      "id": "floor_1_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 15,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 15,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 15,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 15,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 1,
+      "variant": "C",
+      "id": "floor_1_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 24,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            2,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 16,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 16,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 16,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 2,
+      "variant": "A",
+      "id": "floor_2_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 20,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 20,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 20,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 20,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 2,
+      "variant": "B",
+      "id": "floor_2_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 17,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 17,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 17,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            3
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 17,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 2,
+      "variant": "C",
+      "id": "floor_2_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 26,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 18,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 3,
+      "variant": "A",
+      "id": "floor_3_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 3,
+      "variant": "B",
+      "id": "floor_3_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 19,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 19,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 19,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 19,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            4,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 3,
+      "variant": "C",
+      "id": "floor_3_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 28,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 20,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 20,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 20,
+          "maxArmor": 0,
+          "attackRange": 4,
+          "intentDamage": [
+            1,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 4,
+      "variant": "A",
+      "id": "floor_4_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 24,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 24,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 24,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 24,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 4,
+      "variant": "B",
+      "id": "floor_4_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 21,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 21,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 21,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 21,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 4,
+      "variant": "C",
+      "id": "floor_4_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 30,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            3,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 5,
+      "variant": "A",
+      "id": "floor_5_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 26,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 26,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 26,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 26,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 5,
+      "variant": "B",
+      "id": "floor_5_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 23,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 23,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 23,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            4
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 23,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 5,
+      "variant": "C",
+      "id": "floor_5_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 32,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 24,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 24,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 24,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 6,
+      "variant": "A",
+      "id": "floor_6_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 6,
+      "variant": "B",
+      "id": "floor_6_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 25,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 25,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 25,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 25,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            5,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 6,
+      "variant": "C",
+      "id": "floor_6_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 34,
+          "maxArmor": 4,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 26,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 26,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 26,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 7,
+      "variant": "A",
+      "id": "floor_7_a",
+      "displayName": "斥候阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化斥候 1",
+          "maxHealth": 30,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            4,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 2",
+          "maxHealth": 30,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            4,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 3",
+          "maxHealth": 30,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            4,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化斥候 4",
+          "maxHealth": 30,
+          "maxArmor": 3,
+          "attackRange": 4,
+          "intentDamage": [
+            4,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 7,
+      "variant": "B",
+      "id": "floor_7_b",
+      "displayName": "重甲阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化甲卫 1",
+          "maxHealth": 27,
+          "maxArmor": 6,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 2",
+          "maxHealth": 27,
+          "maxArmor": 6,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 3",
+          "maxHealth": 27,
+          "maxArmor": 6,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            5,
+            5
+          ]
+        },
+        {
+          "name": "腐化甲卫 4",
+          "maxHealth": 27,
+          "maxArmor": 6,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            5,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 7,
+      "variant": "C",
+      "id": "floor_7_c",
+      "displayName": "先锋阵",
+      "isBoss": false,
+      "enemies": [
+        {
+          "name": "腐化先锋 1",
+          "maxHealth": 36,
+          "maxArmor": 5,
+          "attackRange": 4,
+          "intentDamage": [
+            4,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "腐化随从 2",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 3",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "name": "腐化随从 4",
+          "maxHealth": 28,
+          "maxArmor": 2,
+          "attackRange": 4,
+          "intentDamage": [
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "battleIndex": 8,
+      "variant": "Boss",
+      "id": "forest_guardian",
+      "displayName": "林地守门者",
+      "isBoss": true,
+      "enemies": [
+        {
+          "name": "林地守门者",
+          "maxHealth": 90,
+          "maxArmor": 6,
+          "attackRange": 4,
+          "intentDamage": [
+            6,
+            9,
+            4
+          ]
+        },
+        {
+          "name": "守门护卫 1",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "守门护卫 2",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        },
+        {
+          "name": "守门护卫 3",
+          "maxHealth": 22,
+          "maxArmor": 1,
+          "attackRange": 4,
+          "intentDamage": [
+            2,
+            3,
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}

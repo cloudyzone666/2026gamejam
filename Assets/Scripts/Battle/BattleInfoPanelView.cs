@@ -151,7 +151,11 @@ namespace CardCards.Battle
                 foreach (BattleEffectStep step in BattleActionResolver.BuildPlan(actor, action).Steps)
                 {
                     string verb = step.Kind == EffectKind.Damage ? "伤害" : step.Kind == EffectKind.Heal ? "治疗" : "护盾";
-                    text.AppendLine($"{step.Source}：{TargetName(step.Target)} {verb} {step.Value}");
+                    string targets = step.TargetCount == 2
+                        ? step.Target == EffectTarget.EnemySingle ? "敌方双目标" : "我方双目标"
+                        : TargetName(step.Target);
+                    string repetitions = step.Repetitions > 1 ? $" × {step.Repetitions}次" : string.Empty;
+                    text.AppendLine($"{step.Source}：{targets} {verb} {step.Value}{repetitions}");
                 }
             }
             return text.ToString().TrimEnd();
@@ -175,7 +179,6 @@ namespace CardCards.Battle
         {
             EquipmentDefinition item = instance.Definition;
             var text = new StringBuilder();
-            text.AppendLine($"{KindName(item.kind)} · 背包占地 {instance.Width}×{instance.Height}");
             BattleUnitState owner = instance.Grid == null ? null : instance.Grid.Owner;
             text.AppendLine(owner == null ? "背包中，未生效" : $"{owner.Name} · {(owner.IsRotated ? "下端" : "上端")}生效");
             AppendEnd(text, "上端", item.top);
@@ -188,9 +191,20 @@ namespace CardCards.Battle
 
         private static void AppendEnd(StringBuilder text, string label, EquipmentEndDefinition end)
         {
-            text.AppendLine($"{label}：攻击 {Signed(end.attack)} / 生命 {Signed(end.health)} / 护盾 {Signed(end.armor)}");
+            var stats = new StringBuilder();
+            AppendStat(stats, "攻击", end.attack);
+            AppendStat(stats, "生命", end.health);
+            AppendStat(stats, "护盾", end.armor);
+            if (stats.Length > 0) text.AppendLine($"{label}：{stats}");
             text.AppendLine($"静置：{DescribeEffects(end.standby)}");
             text.AppendLine($"旋转：{DescribeEffects(end.rotation)}");
+        }
+
+        private static void AppendStat(StringBuilder text, string label, int value)
+        {
+            if (value == 0) return;
+            if (text.Length > 0) text.Append(" / ");
+            text.Append($"{label} {Signed(value)}");
         }
 
         private static string DescribeEffects(EffectDefinition[] effects)
@@ -223,10 +237,6 @@ namespace CardCards.Battle
         }
 
         private static string Signed(int value) { return value >= 0 ? "+" + value : value.ToString(); }
-        private static string KindName(EquipmentSlotKind kind)
-        {
-            return kind == EquipmentSlotKind.Handheld ? "手持" : kind == EquipmentSlotKind.Worn ? "身着" : "佩戴";
-        }
 
         private static Vector2 PointerPosition()
         {

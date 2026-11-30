@@ -1,5 +1,78 @@
 # 卡面、书本、四操作与 4v4：交付及验证记录
 
+## 最新交付：2026-11-29 三动作触发、目标显示与装备浮窗修复
+
+依据：用户本轮授权“有 Bug 就改”，并明确确认：恢复 Unity 原有职业基础词条，按“职业→装备→装配技能”叠加；技能读取行动前当前形态，所有效果结束后再旋转／翻面；职业具体数值沿用原配置。全体效果按实时射程判定，前排阵亡后进入射程的后排可以命中。这些决定覆盖下方 2026-11-27 的“技能替换职业、行动后读数”记录；其他已确认局内规则保持有效。
+
+完成内容：
+
+- `BattleActionResolver` 恢复静置当前上端职业、旋转当前下端职业、翻入背面镜影及翻回正面双端职业效果；`BattleController` 完成所有效果后才切形态一次。`DraftParty` 的 12 组形态词条与原 `FourVsFour` 一致，作者工具不再清空职业数组；25 条技能说明同步为行动前读数。
+- 修复既有 UI 缺陷：A 给 B 使用技能后，左页曾显示 B，实际按钮仍操作 A；现在左页、技能槽与选中操作者保持一致，双友中间与最终目标、取消也有回归。
+- 装备浮窗移除首行部位／背包占地；只显示非零攻击／生命／护盾加成，全零时不显示空属性行。首次画面复核另发现局内底栏遮住浮窗底部，已将整个浮窗容器置顶，仍不拦截射线。
+
+**本轮未直接观察用户的实时操作。**读取进程时试玩程序已退出；只读日志确认用户运行的是旧 `Builds/Run/Windows`，日志中未发现异常栈。只读存档显示：第三人正面未倒置、精铁剑＋皮甲、`melee_3` 旋转双目标技能，首人阵亡，处于第四战。该配置需要先选职业／装备共享目标，再选两个不同的技能目标；首点敌人后仍在等目标，属于分段提交规则。自动回归使用新局首战重现这一配置，验证选齐后真实伤害、AP 和变形正确；它不是原第四战实时复现，也不证明用户当时只遇到这一原因。
+
+| 本轮实际检查 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| 静态与独立复核 | 12 组职业词条与原编成一致，25 条技能说明同步；核心结算、索引、取消与死目标跳过复核未发现其他确定缺陷 | `Logs/ActionFix-StaticReview.json`、最终源码；不是运行证明 |
+| Unity 编译与真实 Play Mode | 25 项通过，运行错误 0；2026-11-29 UTC 05:46:30。Null、640×480；早于最后的浮窗置顶两行修改，最终版本以 Player 证据为准 | `Logs/ActionFix-PlayMode.json`、`Logs/ActionFix-PlayMode.log` |
+| 最终 Windows Development 构建 | Succeeded，0 errors / 0 warnings；UTC 05:50:38，独立输出 `Builds/ActionFix/Windows/CardCards.exe` | `Logs/ActionFix-WindowsBuild-final.json`、`Logs/ActionFix-Build-final.log` |
+| 最终 Windows 实际运行 | 25 项通过，运行错误 0；UTC 05:51:42，Direct3D11、1280×720、Microsoft YaHei | `Logs/ActionFix-Player-final.json`、`Logs/ActionFix-Player-final.log` |
+| 回归范围 | 空槽三动作职业效果、翻回双职业与技能仅一次、行动前攻防辅、旧容量先结算再变形、实时射程、第三人默认旋转与双目标配置、队友目标显示，以及现有地图／奖励／存档／八战与胜败重开 | 上述两份运行报告。场景交互通过真实 UI 射线和卡面／按钮监听器派发，未注入鼠标输入；夹具预装技能、调整敌人资源或制造伤亡，不代表平衡或 30–40 分钟时长验收 |
+| 装备浮窗画面 | 本轮实际查看最终浮窗 PNG：没有 +0 或首行背包占位，底部说明完整可见；其余截图生成但未在本次逐张人工复核 | `Logs/ActionFix-Player-final-Screenshots/ActionFix-equipment-tooltip-20261129-055140-945.png`；实际 Player 内 URP 相机／RenderTexture 离屏图，不是桌面窗口截图 |
+| 保护范围 | 33 个配置／场景／Prefab 等文件与本轮快照逐字节一致；构建补写的 URP 文件已留存 Logs，并恢复本轮开始值。用户主存档与备份哈希与构建前一致 | `Logs/ActionFix-ProtectedReview.json`、`Logs/ActionFix-20261129-ProtectedBaseline/`、`Logs/ActionFix-UniversalRP-build-generated.asset`、`Logs/ActionFix-UserSaveBefore.json` |
+
+**场景接线保持完成，无需新增挂载或 Inspector 操作。**沿用 `SampleScene`、`BattleRoot`、`Canvas/BookTooltip` 和 `RunRoot`，未改场景、Prefab、Layer、动画或项目配置，未安装依赖、删除资源、提交或推送。新版正常启动会继续兼容同一存档；验证只使用 `Logs/RunVerification-ActionFix-*` 隔离目录。
+
+用户可观察验收：运行 **`Builds/ActionFix/Windows/CardCards.exe`**（旧 `Builds/Run/Windows` 仍为旧包），让第三人旋转并按提示选齐目标，确认敌人护盾／生命下降后才变形；下一回合检查静置，检查正反翻面的职业效果；A 给 B 加盾后左页与下一次行动仍应属于 A；悬停精铁剑、皮甲确认仅显示非零加成且浮窗完整。手动试玩与整局时长／数值平衡仍待用户反馈。学习补充见 `Docs/RunAndSkills-Learning.md`。
+
+## 历史交付：2026-11-27 单章地图、技能、连续战斗与林地背景
+
+依据：用户逐项确认后明确要求“整理成待审表……把这个背景也加上，开始实施”。本轮保留当前 Unity 战斗与装备规则，实现种子分支地图、七场普通战＋一场 Boss、单角色一个技能槽、装备／技能独立三选一、跨战资源保留、战前检查点读档及胜负重开。技能替换原职业词条，按装备→行动后形态→技能结算；共享效果预算只计一次，双目标与重复遵守本次确认规则。
+
+**场景接线已保存，无需手工挂脚本或拖字段。** `SampleScene` 新增 `RunRoot` 与 `Canvas/RunInterface`，战斗绑定独立 `Assets/Data/Run/DraftParty.asset`；章节、25 个技能、6 件装备副本和 22 个遭遇由 `RunAuthoring.Apply` 生成。原编成、装备、卡面 Prefab 与书页继续复用。`Canvas/Background` 已绑定用户原图的项目副本，1280×720、等比、底层绘制、不拦截点击。没有新增 Layer、碰撞、动画事件或安装依赖；实际配置仍为 Unity 2022.3.62f3c1、URP 14.0.12、Input System 1.14.2、`activeInputHandler=1`。
+
+| 本次实际检查 | 结果及边界 | 本轮证据 |
+| --- | --- | --- |
+| 导入、脚本编译与资产接线 | 实际 Unity 编译成功；作者工具成功保存场景，25 个技能、22 个遭遇，`contentApproved=false` | `Logs/Run-InitialCompile.log`、`Logs/Run-Authoring.log`、`Logs/Run-authoring.json` |
+| Editor 真实 Play Mode | 18 项通过，捕获运行错误 0；完成 UTC 11:51:56。Null 图形设备、640×480，只验证规则、接线和流程；早于最终提示文字、队列禁用保护和截图验证器修改，最终代码以下方 Player 为准 | `Logs/Run-PlayModeVerification-final.json`、`Logs/Run-PlayMode-final.log` |
+| 最终 Windows Development 构建 | Succeeded，0 errors / 0 warnings；完成 UTC 12:05:02；输出 `Builds/Run/Windows/CardCards.exe` | `Logs/Run-WindowsBuild.json`、`Logs/Run-Build.log` |
+| 最终 Windows 实际运行 | 18 项通过，捕获运行错误 0；Direct3D11、1280×720、Microsoft YaHei；完成 UTC 12:06:15 | `Logs/Run-PlayerVerification.json`、`Logs/Run-Player.log` |
+| 图与奖励服务、技能及存档规则 | 512 组地图参数、4500 次类别权重抽样、共享预算与独立触发、行动后属性、双目标与不补选重复、装备先结算、资源/实例/技能/背包快照、损坏主档备份恢复及连续三次修复保存均通过 | 上述 Editor／Player 执行的 `RunServiceChecks`、`SkillRuleChecks`；不是纯源码推断 |
+| 场景 UI 与局内闭环 | 实际 UI 射线检查＋`Button.onClick` 分发覆盖选路、查看/返回地图、开战、奖励整理/返回、装备领取、技能选择/角色接收、分别跳过与继续。真实控制器完成七普通战＋Boss、胜利读档保持结算、敌方 AI 击杀与失败重开 | Player `checks` 与 `inputDiagnostics`；**未注入物理或虚拟鼠标输入**，不等同人工点击试玩 |
+| 资源静态复核 | 56 个新增资源/目录 meta、GUID、场景本地引用和必需绑定检查无问题；18 个原配置/装备资产相对 HEAD 保持一致；最终构建后 29 个受保护文件与任务前快照逐字节一致 | `Logs/Run-StaticReview.json`、`Logs/Run-PostBuildProtectedReview.json`、`Logs/Run-ProtectedBaseline/` |
+| 画面复核 | 实际逐张查看最终六图：背景、地图、战斗、奖励、通关、失败。林地正常显示在书本后方；地图连线和完整节点摘要可读，奖励与结算文字可见。截图来自实际 D3D11 Player 内临时 URP 相机/RenderTexture 的 1280×720 离屏渲染 | 最终 Player 报告的六个 `screenshots`，后缀 `120614` 至 `120615`；不是可见桌面窗口截图 |
+| 人工试玩、平衡与时长 | **未验证**。流程夹具会调低敌方生命、设置我方伤亡；它只能核对流程和持久化，不能证明实际配置八战可通关、难度或 30–40 分钟时长 | 内容待审表、README 的人工操作步骤 |
+
+验证期间修复：损坏主档恢复后的文件替换改用独立 `.corrupt` 路径，避免覆盖好备份；只对明确的 Windows 临时共享/锁错误作有限重试。新增界面检查等待真正帧更新，避免读到尚未重建的 UI 深度；Player 输入模块断言等待 EventSystem 正常首帧激活，没有创建替代输入模块或放宽要求。地图/战斗切换时，父队列禁用期间跳过层级重排，重新启用由原 LateUpdate 恢复；最终日志未再出现该警告。节点摘要在视觉复核发现截断后已缩短。
+
+失败与中间证据保留：`Logs/Run-PlayMode-file-replace-failure.*`、`Run-PlayMode-ui-firstfailure.*`、`Run-Player-input-firstfailure.*`。`Run-Player-hidden-screencapture.*` 的流程虽然通过，但隐藏窗口产生的六张全黑截图不能作为画面证据；最终验证器使用 URP 离屏请求、断言非空白，并在 `finally` 恢复 Canvas 和渲染设置。普通游戏启动不会运行验证夹具、修改 Canvas 模式或使用隔离存档。初次沙箱内 Unity 授权初始化挂起，已停止；以上证据来自随后获准的实际 Unity/Player 执行。
+
+构建自动补写的 URP 序列化内容另存 `Logs/Run-UniversalRP-build-generated.asset`，项目中的该文件已从本次任务快照逐字节恢复；Packages、ProjectSettings 等 29 个受保护文件最终一致，没有更换版本或项目配置。C#／Markdown 已跟踪差异空白检查通过；Unity 保存 scene 的空字段尾空格按原格式保留，不宣称全量 `git diff --check` 通过。初始已有 `AGENTS.md`、卡面 Prefab/脚本、历史文档与策划案改动保留；未提交或推送。
+
+待审内容见 `Docs/Plans/2026-11-27-run-content-review.md`：防御/辅助基础值、职业标签、25 条技能、敌方数值和五档投放仍为 Draft。当前角色正面仅支持近战/盾卫，远程与辅助专属候选暂不可装配，可跳过；没有为奖励池擅改职业。系统验收与这些平衡提案分开处理。技术学习报告见 `Docs/RunAndSkills-Learning.md`。
+
+人工验收最短路径：正常打开 Windows 程序或在 `SampleScene` 进入 Play Mode → 选可达节点 → 整理装备并开始战斗 → 各领取或跳过一组奖励 → 下一层，观察资源不回满、阵亡不复活；战斗中退出后重开，应回到同路线的最近整备；最终击败 Boss 后结算或全灭后重开。请保留整个 `Builds/Run/Windows/` 目录，不能只复制 exe。
+
+## 最新修改：2026-11-25 卡面信息精简
+
+依据：用户要求卡面仅保留血条、护盾和意图，其余隐藏，下方书本 UI 不动。
+
+- `CharacterCardView` 与原 `CharacterCard.prefab` 已修改：双方显示生命与护盾条及数值，敌方保留意图；姓名、上下职业、位次、距离、回合状态及文字衬底隐藏，受击飘字关闭，闪红保留。
+- 复用原生命组件并移到卡根节点，与旋转的 `CardVisual` 同级；血条、数字随卡宽度调整并保持正向。立绘、卡面姿态、选中边框及命中/拖拽逻辑保留。
+- Prefab 接线已保存，原场景引用不变，无需手工挂脚本或绑定 Inspector；书本场景、相关脚本与图片没有改动。未新增 Layer、碰撞、动画事件、依赖或项目配置变更。
+
+| 本次实际检查 | 结果及边界 | 来源 |
+| --- | --- | --- |
+| 静态引用与范围审查 | Prefab 本地引用完整，生命组件双向父子关系正确，九个次要信息对象已隐藏；41 个受保护文件哈希一致，包含场景、书本脚本/UI 图片、布局配置、Packages、ProjectSettings 与已有 AGENTS | `Logs/CardInfo-StaticReview.json`、`Logs/CardInfo-protected-baseline.json`；另有独立只读差异复审 |
+| Unity 编译 | Unity 2022.3.62f3c1 实际脚本编译成功 | `Logs/CardInfo-PlayMode.log`，`Tundra build success` |
+| 真实 Play Mode | **整套未通过**：先完成 21 项规则检查，随后在 `CardFormationChecks.VerifyGeometry` 的 `Formation lost the requested card overlap.` 断言停止；捕获运行错误 0 | `Logs/CardInfo-PlayModeVerification.json`，完成于北京时间 2026-11-25 14:33:24；当前布局 overlap 为 0.072，布局配置与任务前一致，本轮未改动布局算法或放宽验证 |
+| 视觉与交互验收 | 待在编辑器确认；此次为 Null 图形设备、640×480，无画面截图，布局断言之后的卡面/书本交互检查未执行 | 同上；未另跑 Windows 构建或 Player，旧验证记录不作本次通过证据 |
+
+沙箱内首次启动停在 Sentinel 授权初始化，未生成验证日志，已停止该进程；上表编译与 Play Mode 来自随后获准的沙箱外无界面 Unity 运行。
+
+可观察验收：在 1280×720 打开 `SampleScene` 并进入 Play Mode，双方卡面仅有生命/护盾及敌方意图信息；旋转、翻面、静置及重开后隐藏内容不回显，血条随生命变化且保持正向；书本姓名、属性、四行动按钮、装备和背包仍按原样显示及操作。学习记录见 `Docs/CardInfo-Learning.md`。
+
 ## 最新交付：2026-11-24 卡面重叠、透视与调参工具
 
 依据：用户审核方案后明确要求“按此方案实施”。本次只调整双方角色卡面表现，保留原有战斗位次、行动规则、立绘及下方书本。已完成场景与 Prefab 接线，无需手工挂脚本或拖字段。

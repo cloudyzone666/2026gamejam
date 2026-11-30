@@ -36,7 +36,6 @@ namespace CardCards.Battle
         private CanvasGroup sourceGroup;
         private Coroutine rotationRoutine;
         private Coroutine hitRoutine;
-        private Text damageNumber;
         private Color baseColor;
         private int lastHealth;
         private int lastArmor;
@@ -91,12 +90,9 @@ namespace CardCards.Battle
             UpdatePortrait();
             borderImage.enabled = isSelected || isTarget || isActiveEnemy;
             borderImage.color = isActiveEnemy ? new Color(1f, 0.40f, 0.32f, 1f) : BattleUiFactory.Gold;
-            nameText.text = unit.Name;
-            if (mirroredNameText != null) mirroredNameText.text = unit.Name;
-            SetActive(mirroredNameText, !unit.IsEnemy);
-            orderText.text = order == 1 ? "前排 1" : $"位次 {order}";
-            SetActive(healthText, unit.IsEnemy);
-            SetActive(healthFill, unit.IsEnemy);
+            HideSecondaryInformation();
+            SetActive(healthText, true);
+            SetActive(healthFill, true);
             UpdateShieldBar();
             if (visualRoot != null)
             {
@@ -110,7 +106,7 @@ namespace CardCards.Battle
             if (healthFill != null && healthFill.transform.parent != null)
             {
                 Transform track = healthFill.transform.parent.Find("HealthTrack");
-                if (track != null) track.gameObject.SetActive(unit.IsEnemy);
+                if (track != null) track.gameObject.SetActive(true);
             }
             if (healthText != null) healthText.text = $"生命 {unit.CurrentHealth} / {unit.MaxHealth}";
             if (healthFill != null)
@@ -119,25 +115,26 @@ namespace CardCards.Battle
                 healthFill.color = new Color(0.85f, 0.29f, 0.33f, 1f);
             }
             SetActive(intentText, unit.IsEnemy);
-            SetActive(statusText, !unit.IsEnemy);
             if (unit.IsEnemy)
             {
                 intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：攻击 {unit.NextIntentDamage}";
-                distanceText.text = distance > 0 ? $"距离 {distance} · {(view.Controller.CanReach(view.Controller.SelectedAlly, unit) ? "射程内" : "超出射程")}" : "";
-                SetActive(topProfessionText, false);
-                SetActive(bottomProfessionText, false);
             }
-            else
-            {
-                statusText.rectTransform.anchoredPosition = intentText.rectTransform.anchoredPosition;
-                statusText.text = unit.HasUsedStandby ? "本回合收手" : unit.HasChangedFormThisTurn ? "本回合已变换" : "";
-                distanceText.text = $"攻击距离 {unit.AttackRange}";
-                SetActive(topProfessionText, true);
-                SetActive(bottomProfessionText, true);
-                if (topProfessionText != null) topProfessionText.text = unit.IsBack ? unit.BackForm.name : unit.FrontTop.name;
-                if (bottomProfessionText != null) bottomProfessionText.text = unit.IsBack ? unit.BackForm.name : unit.FrontBottom.name;
-                UpdatePose();
-            }
+            else UpdatePose();
+        }
+
+        private void HideSecondaryInformation()
+        {
+            // Keep these authored objects and bindings available, but only expose combat bars and intent.
+            SetActive(nameText, false);
+            SetActive(mirroredNameText, false);
+            SetActive(orderText, false);
+            SetActive(distanceText, false);
+            SetActive(statusText, false);
+            SetActive(topProfessionText, false);
+            SetActive(bottomProfessionText, false);
+            if (visualRoot == null) return;
+            SetActive(visualRoot.Find("UpperTextBacking"), false);
+            SetActive(visualRoot.Find("LowerTextBacking"), false);
         }
 
         private void UpdateShieldBar()
@@ -169,26 +166,6 @@ namespace CardCards.Battle
             RectTransform portraitRect = portraitImage.rectTransform;
             portraitRect.anchoredPosition = unit.IsEnemy ? new Vector2(0f, 15f) : Vector2.zero;
             portraitRect.sizeDelta = unit.IsEnemy ? new Vector2(124f, 112f) : new Vector2(124f, 204f);
-            // The two labels on each end remain readable over the full character illustration.
-            if (visualRoot != null)
-            {
-                Transform upperBacking = visualRoot.Find("UpperTextBacking");
-                Transform lowerBacking = visualRoot.Find("LowerTextBacking");
-                if (upperBacking != null) upperBacking.gameObject.SetActive(hasPortrait && !unit.IsEnemy);
-                if (lowerBacking != null) lowerBacking.gameObject.SetActive(hasPortrait && !unit.IsEnemy);
-            }
-            if (!unit.IsEnemy) return;
-
-            // Keep enemy statistics below the wide monster illustration.
-            if (nameText != null) nameText.rectTransform.anchoredPosition = new Vector2(0f, hasPortrait ? 83f : 53f);
-            if (healthText != null) healthText.rectTransform.anchoredPosition = new Vector2(0f, hasPortrait ? -57f : 16f);
-            if (healthFill != null)
-            {
-                Vector2 barPosition = new Vector2(0f, hasPortrait ? -96f : -42f);
-                healthFill.rectTransform.anchoredPosition = barPosition;
-                Transform track = healthFill.transform.parent.Find("HealthTrack");
-                if (track is RectTransform trackRect) trackRect.anchoredPosition = barPosition;
-            }
         }
 
         private void UpdateVisualWidth()
@@ -201,6 +178,13 @@ namespace CardCards.Battle
             Text[] cardTexts = { nameText, mirroredNameText, topProfessionText, bottomProfessionText, healthText, armorText };
             foreach (Text text in cardTexts)
                 if (text != null) text.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width - 8f);
+            // Health and shield UI are siblings of CardVisual and stay upright when the artwork turns.
+            if (healthFill != null)
+            {
+                healthFill.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width - 12f);
+                RectTransform track = healthFill.transform.parent.Find("HealthTrack") as RectTransform;
+                if (track != null) track.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width - 8f);
+            }
             if (armorTrack != null)
             {
                 RectTransform shieldBar = armorTrack.rectTransform.parent as RectTransform;
@@ -223,23 +207,15 @@ namespace CardCards.Battle
             valuesInitialized = true;
             if (loss <= 0 || !isActiveAndEnabled) return;
             StopHitFeedback();
-            hitRoutine = StartCoroutine(ShowHitFeedback(loss));
+            hitRoutine = StartCoroutine(ShowHitFeedback());
         }
 
-        private IEnumerator ShowHitFeedback(int damage)
+        private IEnumerator ShowHitFeedback()
         {
-            damageNumber = BattleUiFactory.Text("DamageNumber", transform, BattleView.GetInterfaceFont(), 25);
-            RectTransform rect = damageNumber.rectTransform;
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.sizeDelta = new Vector2(120f, 40f);
-            damageNumber.text = "-" + damage;
             float elapsed = 0f;
             while (elapsed < 0.45f)
             {
                 elapsed += Time.unscaledDeltaTime;
-                rect.anchoredPosition = new Vector2(0f, 28f + elapsed * 90f);
-                damageNumber.color = new Color(1f, 0.34f, 0.32f, Mathf.Clamp01((0.45f - elapsed) / 0.18f));
                 cardBackground.color = elapsed < 0.15f ? new Color(0.85f, 0.15f, 0.18f, 1f) : baseColor;
                 yield return null;
             }
@@ -250,8 +226,6 @@ namespace CardCards.Battle
         {
             if (hitRoutine != null) StopCoroutine(hitRoutine);
             hitRoutine = null;
-            if (damageNumber != null) Destroy(damageNumber.gameObject);
-            damageNumber = null;
             if (cardBackground != null) cardBackground.color = baseColor;
         }
 

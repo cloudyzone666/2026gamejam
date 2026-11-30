@@ -7,6 +7,7 @@ namespace CardCards.Battle
     [CreateAssetMenu(fileName = "Equipment", menuName = "Card Cards/Equipment Definition")]
     public sealed class EquipmentDefinition : ScriptableObject
     {
+        public string contentId;
         public string displayName = "新装备";
         public EquipmentSlotKind kind;
         [Min(1)] public int width = 1;
@@ -62,11 +63,11 @@ namespace CardCards.Battle
         public int X { get; private set; } = -1;
         public int Y { get; private set; } = -1;
 
-        public EquipmentInstance(EquipmentDefinition definition)
+        public EquipmentInstance(EquipmentDefinition definition, string restoredId = null)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
             Definition = definition;
-            Id = Guid.NewGuid().ToString("N");
+            Id = string.IsNullOrWhiteSpace(restoredId) ? Guid.NewGuid().ToString("N") : restoredId;
         }
 
         internal void CommitPlacement(InventoryGridState grid, int x, int y, bool rotated)

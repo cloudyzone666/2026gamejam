@@ -1,9 +1,10 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace CardCards.Battle
 {
-    // A plan contains value snapshots, not references to mutable configuration effects.
+    // Planning never changes an actor. Every effect resolves before the action changes form.
     internal sealed class BattleEffectStep
     {
         public EffectKind Kind;
@@ -11,19 +12,25 @@ namespace CardCards.Battle
         public int Value;
         public string Source;
         public int TargetIndex = -1;
+        public int TargetCount = 1;
+        public int Repetitions = 1;
+        public bool IsSkill;
     }
 
     internal sealed class BattleActionPlan
     {
         public readonly List<BattleEffectStep> Steps = new List<BattleEffectStep>();
         public readonly List<EffectTarget> TargetRules = new List<EffectTarget>();
+        public readonly List<int> TargetGroups = new List<int>();
     }
 
     internal static class BattleActionResolver
     {
-        internal static BattleActionPlan BuildPlan(BattleUnitState actor, BattleActionKind action)
+        internal static BattleActionPlan BuildPlan(BattleUnitState actor, BattleActionKind action,
+            Func<EffectTarget, EffectKind, int> availableTargets = null)
         {
             var plan = new BattleActionPlan();
+            // Profession terms keep their original triggering form and precede equipment and skills.
             switch (action)
             {
                 case BattleActionKind.Standby:
@@ -50,22 +57,39 @@ namespace CardCards.Battle
                     }
                     break;
             }
+            AssignBaseTargets(plan);
 
-            // Consecutive single-target effects share a target. Changing rule starts another segment.
-            EffectTarget? previousRule = null;
-            int targetIndex = -1;
-            foreach (BattleEffectStep step in plan.Steps)
+            SkillDefinition skill = actor.EquippedSkill;
+            if (skill == null) return plan;
+            foreach (SkillTriggerDefinition trigger in skill.triggers)
             {
-                if (step.Target == EffectTarget.AllySingle || step.Target == EffectTarget.EnemySingle)
+                if (trigger.action != action) continue;
+                foreach (int index in trigger.effectIndices)
                 {
-                    if (previousRule != step.Target)
+                    SkillEffectDefinition effect = skill.effects[index];
+                    int stat = effect.kind == EffectKind.Damage ? actor.GetAttack(actor.CurrentForm) :
+                        effect.kind == EffectKind.Heal ? actor.Support : actor.Defense;
+                    var step = new BattleEffectStep
                     {
-                        targetIndex = plan.TargetRules.Count;
-                        plan.TargetRules.Add(step.Target);
+                        Kind = effect.kind, Target = effect.target, Source = skill.displayName,
+                        Value = Mathf.Max(0, Mathf.FloorToInt(stat * effect.scaling)),
+                        TargetCount = effect.targetCount, Repetitions = 1 + effect.additionalRepeats, IsSkill = true
+                    };
+                    if (IsSingle(step.Target))
+                    {
+                        // Keep one impossible request when no target exists; the controller rejects it.
+                        if (availableTargets != null)
+                            step.TargetCount = Mathf.Max(1, Mathf.Min(step.TargetCount, availableTargets(step.Target, step.Kind)));
+                        step.TargetIndex = plan.TargetRules.Count;
+                        int group = step.TargetIndex;
+                        for (int target = 0; target < step.TargetCount; target++)
+                        {
+                            plan.TargetRules.Add(step.Target);
+                            plan.TargetGroups.Add(group);
+                        }
                     }
-                    step.TargetIndex = targetIndex;
+                    plan.Steps.Add(step);
                 }
-                previousRule = step.Target;
             }
             return plan;
         }
@@ -80,18 +104,40 @@ namespace CardCards.Battle
             }
         }
 
+        private static bool IsSingle(EffectTarget target) =>
+            target == EffectTarget.AllySingle || target == EffectTarget.EnemySingle;
+
+        private static void AssignBaseTargets(BattleActionPlan plan)
+        {
+            EffectTarget? previousRule = null;
+            int targetIndex = -1;
+            foreach (BattleEffectStep step in plan.Steps)
+            {
+                if (IsSingle(step.Target))
+                {
+                    if (previousRule != step.Target)
+                    {
+                        targetIndex = plan.TargetRules.Count;
+                        plan.TargetRules.Add(step.Target);
+                        plan.TargetGroups.Add(targetIndex);
+                    }
+                    step.TargetIndex = targetIndex;
+                }
+                previousRule = step.Target;
+            }
+        }
+
         private static void AddEquipment(BattleActionPlan plan, BattleUnitState actor,
             BattleActionKind action, int attack)
         {
             foreach (EquipmentInstance item in actor.GetEquippedItems())
             {
-                // Rotation triggers the end currently facing down, before the card changes orientation.
                 EquipmentEndDefinition end = action == BattleActionKind.Rotate
                     ? actor.IsRotated ? item.Definition.top : item.Definition.bottom
                     : actor.GetEquipmentEnd(item);
-                if (end != null)
-                    Add(plan, action == BattleActionKind.Rotate ? end.rotation : end.standby,
-                        attack, item.Definition.displayName);
+                if (end == null) continue;
+                Add(plan, action == BattleActionKind.Rotate ? end.rotation : end.standby,
+                    attack, item.Definition.displayName);
             }
         }
 

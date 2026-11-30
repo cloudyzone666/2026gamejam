@@ -52,6 +52,7 @@ namespace CardCards.Battle
         public BattleInfoPanelView InfoPanel => infoPanel;
         public InventoryGridView BackpackGrid => backpackGrid;
         public EquipmentItemView SelectedEquipment { get; private set; }
+        public bool SuppressResultPanel { get; set; }
         public bool IsDraggingEquipment => activeEquipmentDrag != null;
         public CardFormationLayout AllyFormation { get; private set; }
         public CardFormationLayout EnemyFormation { get; private set; }
@@ -120,7 +121,7 @@ namespace CardCards.Battle
             cancelButton.interactable = phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null);
             endTurnButton.interactable = phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn;
             SetButtonText(endTurnButton, phase == BattlePhase.Preparation ? "开始战斗" : "结束回合");
-            resultPanel.SetActive(finished);
+            resultPanel.SetActive(finished && !SuppressResultPanel);
             restartButton.interactable = finished;
             if (finished) resultText.text = phase == BattlePhase.Victory ? "战斗胜利\n敌方已全部倒下" : "战斗失败\n我方已全部倒下";
             RefreshCards(controller.Allies, allyCards, allyContainer, false);
@@ -384,8 +385,11 @@ namespace CardCards.Battle
             {
                 if (controller.PendingTargetRule == EffectTarget.AllySingle && controller.CanTarget(unit)) controller.SelectTarget(unit);
                 else controller.CancelSelection();
+                // Choosing a recipient does not switch the character that owns the action buttons.
+                if (controller.SelectedAlly != null) infoPanel.InspectUnit(controller.SelectedAlly);
+                return;
             }
-            else controller.SelectAlly(unit);
+            controller.SelectAlly(unit);
             infoPanel.InspectUnit(unit);
         }
         private void HandleEnemyClicked(BattleUnitState unit)

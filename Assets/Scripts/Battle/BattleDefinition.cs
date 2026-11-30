@@ -71,6 +71,8 @@ namespace CardCards.Battle
         private static bool IsValidForm(FormDefinition form, int health)
         {
             return form != null && !string.IsNullOrWhiteSpace(form.name) && form.initialAttack >= 0 &&
+                form.initialDefense >= 0 && form.initialSupport >= 0 &&
+                IsValidMultiplier(form.defenseMultiplier) && IsValidMultiplier(form.supportMultiplier) &&
                 IsValidMultiplier(form.attackMultiplier) && IsValidMultiplier(form.healthMultiplier) &&
                 IsValidMultiplier(form.armorMultiplier) &&
                 Mathf.FloorToInt(health * form.healthMultiplier) >= 1 &&
@@ -133,8 +135,13 @@ namespace CardCards.Battle
     public sealed class FormDefinition
     {
         public string name = "剑士";
+        public string professionId;
         [Min(0)] public int initialAttack = 8;
+        [Min(0)] public int initialDefense;
+        [Min(0)] public int initialSupport;
         [Min(0.01f)] public float attackMultiplier = 1f;
+        [Min(0.01f)] public float defenseMultiplier = 1f;
+        [Min(0.01f)] public float supportMultiplier = 1f;
         [Min(0.01f)] public float healthMultiplier = 1f;
         [Min(0.01f)] public float armorMultiplier = 1f;
         public EffectDefinition[] standby = { EffectDefinition.Damage(-2) };
@@ -168,6 +175,7 @@ namespace CardCards.Battle
     [Serializable]
     public sealed class AllyDefinition
     {
+        public string contentId;
         public string name = "无名剑客";
         public Sprite portrait;
         [Min(1)] public int baseHealth = 40;

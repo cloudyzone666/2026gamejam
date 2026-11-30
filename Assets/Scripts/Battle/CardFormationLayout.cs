@@ -221,6 +221,9 @@ namespace CardCards.Battle
 
         private void ApplyStacking()
         {
+            // Child OnDisable clears hover while a parent row is deactivating.
+            // LateUpdate restores stacking after activation has finished.
+            if (!isActiveAndEnabled || !gameObject.activeInHierarchy) return;
             // Bottom to top: even display numbers, odd display numbers, pinned, hovered.
             int sibling = 0;
             for (int parity = 1; parity >= 0; parity--)

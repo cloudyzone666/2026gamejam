@@ -20,8 +20,14 @@ namespace CardCards.Battle
         private Coroutine enemyTurnRoutine;
         private int enemyCursor;
         private bool battleInitialized;
+        private bool externalEquipmentPermission;
         private BattleActionKind pendingAction;
         private BattleActionPlan pendingPlan;
+
+        public event Action<BattlePhase> BattleEnded;
+        public event Action BattleStarting;
+        public event Action PartyChanged;
+        public bool IsInitialized => battleInitialized;
 
         public BattlePhase Phase { get; private set; } = BattlePhase.Resolving;
         public int TurnNumber { get; private set; }
@@ -34,7 +40,8 @@ namespace CardCards.Battle
         public string LastMessage { get; private set; } = string.Empty;
         public InventoryGridState Backpack { get; private set; }
         public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized &&
-            (Phase == BattlePhase.Preparation || Phase == BattlePhase.Reorganizing);
+            (Phase == BattlePhase.Preparation || Phase == BattlePhase.Reorganizing ||
+                externalEquipmentPermission && Phase == BattlePhase.Victory);
         public IReadOnlyList<string> RecentLogs => recentLogs;
         public EffectTarget PendingTargetRule => pendingPlan != null && chosenTargets.Count < pendingPlan.TargetRules.Count
             ? pendingPlan.TargetRules[chosenTargets.Count] : EffectTarget.EnemySingle;
@@ -101,7 +108,7 @@ namespace CardCards.Battle
                 return Refuse("背面不能静置或旋转，只能翻回正面。", out reason);
             if (kind == BattleActionKind.Standby && SelectedAlly.HasChangedFormThisTurn)
                 return Refuse("本回合旋转或翻面后不能静置。", out reason);
-            return HasLegalPlanTargets(BattleActionResolver.BuildPlan(SelectedAlly, kind), out reason);
+            return HasLegalPlanTargets(BuildActionPlan(SelectedAlly, kind), out reason);
         }
 
         public bool BeginAction(BattleActionKind kind)
@@ -121,7 +128,7 @@ namespace CardCards.Battle
                 return true;
             }
             pendingAction = kind;
-            pendingPlan = BattleActionResolver.BuildPlan(SelectedAlly, kind);
+            pendingPlan = BuildActionPlan(SelectedAlly, kind);
             chosenTargets.Clear();
             if (pendingPlan.TargetRules.Count == 0)
             {
@@ -170,6 +177,8 @@ namespace CardCards.Battle
         public void StartBattle()
         {
             if (!CanAct(BattlePhase.Preparation)) return;
+            BattleStarting?.Invoke();
+            externalEquipmentPermission = false;
             ActionPoints = 4;
             TurnNumber = 1;
             foreach (BattleUnitState ally in allies) ally.ResetTurn();
@@ -213,6 +222,128 @@ namespace CardCards.Battle
             InitializeBattle();
         }
 
+        public void NewRun() => InitializeBattle();
+
+        public void SetExternalEquipmentPermission(bool allowed)
+        {
+            externalEquipmentPermission = allowed;
+            RefreshView();
+        }
+
+        public bool TryEquipSkill(BattleUnitState recipient, SkillDefinition skill, out string error)
+        {
+            if (!CanModifyEquipment) return OperationFailed("只能在整备、整顿或领奖时装配技能。", out error);
+            if (recipient == null || !allies.Contains(recipient))
+                return OperationFailed("技能接收者不属于当前队伍。", out error);
+            if (!recipient.TryEquipSkill(skill, out error)) return OperationFailed(error, out error);
+            Log($"{recipient.Name} 已装配 {skill.displayName}，原技能已移除。");
+            PartyChanged?.Invoke();
+            RefreshView();
+            return true;
+        }
+
+        public bool TryGrantEquipment(EquipmentDefinition equipment, out string error)
+        {
+            if (!CanModifyEquipment) return OperationFailed("当前不能领取装备。", out error);
+            if (equipment == null) return OperationFailed("奖励装备不存在。", out error);
+            if (!equipment.TryValidate(out error)) return OperationFailed(error, out error);
+            var item = new EquipmentInstance(equipment);
+            if (!TryFindDestination(item, Backpack, out int x, out int y, out bool rotated))
+                return OperationFailed("背包空间不足，请先整理或跳过这项奖励。", out error);
+            if (!Backpack.TryAdd(item, x, y, rotated, out error)) return OperationFailed(error, out error);
+            Log($"已获得装备 {equipment.displayName}。");
+            PartyChanged?.Invoke();
+            RefreshView();
+            return true;
+        }
+
+        // Beginning an encounter preserves the exact party objects, order and inventory.
+        public bool BeginEncounter(EnemyDefinition[] encounter)
+        {
+            if (!battleInitialized || allies.Count == 0 || FirstAlive(allies) == null)
+                return OperationFailed("没有可进入战斗的存活队伍。", out _);
+            if (!TryCreateEnemies(encounter, out List<BattleUnitState> nextEnemies, out string error))
+                return OperationFailed(error, out _);
+            PrepareEncounter(nextEnemies);
+            return true;
+        }
+
+        public bool RestoreParty(IReadOnlyList<BattleUnitState> restoredAllies, InventoryGridState restoredBackpack,
+            EnemyDefinition[] encounter)
+        {
+            if (restoredAllies == null || restoredAllies.Count < 1 || restoredAllies.Count > 4 || restoredBackpack == null)
+                return OperationFailed("存档队伍或背包无效。", out _);
+            var restored = new List<BattleUnitState>();
+            foreach (BattleUnitState ally in restoredAllies)
+            {
+                if (ally == null || ally.IsEnemy || restored.Contains(ally))
+                    return OperationFailed("存档队伍存在空引用、敌人或重复角色。", out _);
+                restored.Add(ally);
+            }
+            if (!TryCreateEnemies(encounter, out List<BattleUnitState> nextEnemies, out string error))
+                return OperationFailed(error, out _);
+            allies.Clear();
+            allies.AddRange(restored);
+            Backpack = restoredBackpack;
+            battleInitialized = true;
+            PrepareEncounter(nextEnemies);
+            return true;
+        }
+
+        // Loading a reward/result screen restores its battle phase without firing BattleEnded again.
+        public void RestoreSettlementPhase(BattlePhase phase)
+        {
+            if (phase != BattlePhase.Victory && phase != BattlePhase.Defeat)
+                throw new ArgumentOutOfRangeException(nameof(phase), "结算只能恢复胜利或失败阶段。");
+            if (!battleInitialized) throw new InvalidOperationException("请先恢复队伍，再恢复结算阶段。");
+            if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
+            enemyTurnRoutine = null;
+            ClearPendingAction();
+            SelectedAlly = null;
+            ActiveEnemy = null;
+            ActionPoints = 0;
+            Phase = phase;
+            RefreshView();
+        }
+
+        private void PrepareEncounter(List<BattleUnitState> nextEnemies)
+        {
+            if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
+            enemyTurnRoutine = null;
+            enemies.Clear();
+            enemies.AddRange(nextEnemies);
+            ClearPendingAction();
+            recentLogs.Clear();
+            SelectedAlly = null;
+            ActiveEnemy = null;
+            TurnNumber = 1;
+            ActionPoints = 0;
+            enemyCursor = 0;
+            externalEquipmentPermission = false;
+            foreach (BattleUnitState ally in allies) ally.ResetTurn();
+            Phase = BattlePhase.Preparation;
+            Log("战前整备：生命、护盾、形态、站位、装备和技能沿用上一战。");
+            RefreshView();
+        }
+
+        private static bool TryCreateEnemies(EnemyDefinition[] encounter, out List<BattleUnitState> result, out string error)
+        {
+            result = new List<BattleUnitState>();
+            if (encounter == null || encounter.Length < 1 || encounter.Length > 4)
+                return Refuse("敌方编成必须为 1–4 名。", out error);
+            foreach (EnemyDefinition enemy in encounter)
+            {
+                if (enemy == null || string.IsNullOrWhiteSpace(enemy.name) || enemy.maxHealth < 1 || enemy.maxArmor < 0 ||
+                    enemy.attackRange < 1 || enemy.intentDamage == null || enemy.intentDamage.Length == 0)
+                    return Refuse("敌方基础值或意图无效。", out error);
+                foreach (int value in enemy.intentDamage)
+                    if (value < 0) return Refuse("敌方意图伤害不能为负。", out error);
+                result.Add(new BattleUnitState(enemy));
+            }
+            error = string.Empty;
+            return true;
+        }
+
         private void InitializeBattle()
         {
             if (enemyTurnRoutine != null)
@@ -221,6 +352,7 @@ namespace CardCards.Battle
                 enemyTurnRoutine = null;
             }
             battleInitialized = false;
+            externalEquipmentPermission = false;
             ClearPendingAction();
             string error = "BattleDefinition 引用为空。";
             if (definition == null || !definition.TryValidate(out error))
@@ -328,6 +460,7 @@ namespace CardCards.Battle
 
         private bool TryFinishBattle()
         {
+            if (Phase == BattlePhase.Victory || Phase == BattlePhase.Defeat) return true;
             if (FirstAlive(enemies) == null)
             {
                 Phase = BattlePhase.Victory;
@@ -343,6 +476,7 @@ namespace CardCards.Battle
             SelectedAlly = null;
             ActiveEnemy = null;
             ClearPendingAction();
+            BattleEnded?.Invoke(Phase);
             return true;
         }
 
@@ -391,6 +525,7 @@ namespace CardCards.Battle
                 if (allies[index].IsAlive) allies[index] = living[cursor++];
             error = string.Empty;
             Log($"{unit.Name} 已移动至 {livingIndex + 1} 号位。");
+            PartyChanged?.Invoke();
             RefreshView();
             return true;
         }
@@ -405,6 +540,7 @@ namespace CardCards.Battle
             source.Owner?.RecalculateStats();
             if (!ReferenceEquals(source.Owner, destination.Owner)) destination.Owner?.RecalculateStats();
             Log($"{item.Definition.displayName} 已移至{destination.Name}。");
+            PartyChanged?.Invoke();
             RefreshView();
             return true;
         }
@@ -504,10 +640,27 @@ namespace CardCards.Battle
             EffectTarget rule = plan.TargetRules[targetIndex];
             bool enemyTarget = rule == EffectTarget.EnemySingle;
             if (enemyTarget ? !enemies.Contains(target) : !allies.Contains(target)) return false;
+            // Only the targets belonging to the same double-target effect must differ.
+            for (int previous = 0; previous < targetIndex && previous < chosenTargets.Count; previous++)
+                if (plan.TargetGroups[previous] == plan.TargetGroups[targetIndex] &&
+                    ReferenceEquals(chosenTargets[previous], target)) return false;
             foreach (BattleEffectStep step in plan.Steps)
-                if (step.TargetIndex == targetIndex && step.Kind == EffectKind.Damage && enemyTarget &&
+                if (targetIndex >= step.TargetIndex && targetIndex < step.TargetIndex + step.TargetCount &&
+                    step.Kind == EffectKind.Damage && enemyTarget &&
                     !CanReach(SelectedAlly, target)) return false;
             return true;
+        }
+
+        private BattleActionPlan BuildActionPlan(BattleUnitState actor, BattleActionKind action)
+        {
+            return BattleActionResolver.BuildPlan(actor, action, (rule, kind) =>
+            {
+                List<BattleUnitState> team = rule == EffectTarget.EnemySingle ? enemies : allies;
+                int count = 0;
+                foreach (BattleUnitState unit in team)
+                    if (unit.IsAlive && (kind != EffectKind.Damage || !unit.IsEnemy || CanReach(actor, unit))) count++;
+                return count;
+            });
         }
 
         private void CommitAction()
@@ -516,7 +669,7 @@ namespace CardCards.Battle
             if (actor == null || !actor.IsAlive || pendingPlan == null ||
                 chosenTargets.Count != pendingPlan.TargetRules.Count) return;
             // Rebuild the numeric snapshot at the commit point. Selecting targets has no side effects.
-            BattleActionPlan plan = BattleActionResolver.BuildPlan(actor, pendingAction);
+            BattleActionPlan plan = BuildActionPlan(actor, pendingAction);
             if (plan.TargetRules.Count != chosenTargets.Count) { CancelSelection(); return; }
             for (int index = 0; index < chosenTargets.Count; index++)
                 if (!IsValidSingleTarget(plan, index, chosenTargets[index]))
@@ -534,23 +687,25 @@ namespace CardCards.Battle
             foreach (BattleEffectStep step in plan.Steps)
             {
                 if (!actor.IsAlive) break;
-                foreach (BattleUnitState target in ResolveTargets(actor, step, targets))
+                // Repetitions keep this original selection; defeated targets are skipped without replacement.
+                var originalTargets = new List<BattleUnitState>(ResolveTargets(actor, step, targets));
+                for (int repeat = 0; repeat < step.Repetitions && actor.IsAlive; repeat++)
                 {
-                    if (!target.IsAlive) continue;
-                    // A previous effect may have removed a front unit. Always query current compact ranks.
-                    if (step.Kind == EffectKind.Damage && target.IsEnemy != actor.IsEnemy && !CanReach(actor, target))
-                        continue;
-                    BattleActionResolver.Apply(step, target);
-                    Log($"{step.Source} → {target.Name}：{EffectName(step.Kind)} {step.Value}" +
-                        (!target.IsAlive ? "，目标已倒下。" : "。"));
+                    foreach (BattleUnitState target in originalTargets)
+                    {
+                        if (!target.IsAlive) continue;
+                        // Previous hits may remove a front unit, so distance uses current compact ranks.
+                        if (step.Kind == EffectKind.Damage && target.IsEnemy != actor.IsEnemy && !CanReach(actor, target))
+                            continue;
+                        BattleActionResolver.Apply(step, target);
+                        Log($"{step.Source} → {target.Name}：{EffectName(step.Kind)} {step.Value}" +
+                            (!target.IsAlive ? "，目标已倒下。" : "。"));
+                    }
                 }
             }
-            switch (action)
-            {
-                case BattleActionKind.Standby: actor.UseStandby(); break;
-                case BattleActionKind.Rotate: actor.Rotate(); break;
-                case BattleActionKind.Flip: actor.Flip(); break;
-            }
+            // Finish profession, equipment and skill effects before changing form once.
+            ChangeForm(actor, action);
+            if (action == BattleActionKind.Standby) actor.UseStandby();
             if (TryFinishBattle()) { RefreshView(); return; }
             Phase = BattlePhase.PlayerTurn;
             if (!actor.IsAlive) SelectedAlly = null;
@@ -568,7 +723,8 @@ namespace CardCards.Battle
                     break;
                 case EffectTarget.AllySingle:
                 case EffectTarget.EnemySingle:
-                    yield return targets[step.TargetIndex];
+                    for (int index = 0; index < step.TargetCount; index++)
+                        yield return targets[step.TargetIndex + index];
                     break;
                 case EffectTarget.AllyAll:
                     foreach (BattleUnitState ally in allies) yield return ally;
@@ -577,6 +733,12 @@ namespace CardCards.Battle
                     foreach (BattleUnitState enemy in enemies) yield return enemy;
                     break;
             }
+        }
+
+        private static void ChangeForm(BattleUnitState actor, BattleActionKind action)
+        {
+            if (action == BattleActionKind.Rotate) actor.Rotate();
+            else if (action == BattleActionKind.Flip) actor.Flip();
         }
 
         private void AddBackpackEquipment(EquipmentDefinition equipment)

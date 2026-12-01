@@ -34,40 +34,51 @@ namespace CardCards.Run
 
     public static class RunMapGenerator
     {
-        public static RunMap Generate(int seed, int width = 3, int battleCount = 8)
+        public static RunMap Generate(int seed, int width = 3, int battleCount = 8, int stageLength = 0)
         {
             if (width < 1 || width > 8) throw new ArgumentOutOfRangeException(nameof(width));
             if (battleCount < 2 || battleCount > 100) throw new ArgumentOutOfRangeException(nameof(battleCount));
+            if (stageLength < 0 || (stageLength != 0 && (stageLength < 2 || battleCount % stageLength != 0)))
+                throw new ArgumentOutOfRangeException(nameof(stageLength));
             var random = new RunRandom(seed);
-            var map = new RunMap { seed = seed, width = width, battleCount = battleCount };
-            for (int layer = 0; layer < battleCount - 1; layer++)
-                for (int column = 0; column < width; column++)
-                    map.nodes.Add(new RunMapNode { id = NodeId(layer, column), layer = layer, column = column });
-            var boss = new RunMapNode
+            var map = new RunMap { seed = seed, width = width, battleCount = battleCount, stageLength = stageLength };
+            int segmentLength = map.BattlesPerStage;
+            for (int segmentStart = 0; segmentStart < battleCount; segmentStart += segmentLength)
             {
-                id = "boss", layer = battleCount - 1, column = width / 2, isBoss = true
-            };
-            map.nodes.Add(boss);
-
-            for (int layer = 0; layer < battleCount - 2; layer++)
-            {
-                // Straight links preserve reachability. An optional diagonal on
-                // each neighboring boundary creates forks/merges without crossing.
-                for (int column = 0; column < width; column++)
-                    map.GetNode(NodeId(layer, column)).nextIds.Add(NodeId(layer + 1, column));
-                int forcedBoundary = width > 1 ? random.Next(width - 1) : -1;
-                for (int boundary = 0; boundary < width - 1; boundary++)
+                int bossLayer = segmentStart + segmentLength - 1;
+                for (int layer = segmentStart; layer < bossLayer; layer++)
+                    for (int column = 0; column < width; column++)
+                        map.nodes.Add(new RunMapNode { id = NodeId(layer, column), layer = layer, column = column });
+                var boss = new RunMapNode
                 {
-                    int direction = random.Next(3);
-                    if (boundary == forcedBoundary && direction == 0) direction = 1 + random.Next(2);
-                    if (direction == 1)
-                        map.GetNode(NodeId(layer, boundary)).nextIds.Add(NodeId(layer + 1, boundary + 1));
-                    else if (direction == 2)
-                        map.GetNode(NodeId(layer, boundary + 1)).nextIds.Add(NodeId(layer + 1, boundary));
+                    id = bossLayer == battleCount - 1 ? "boss" : "boss_" + (bossLayer + 1),
+                    layer = bossLayer, column = width / 2, isBoss = true
+                };
+                map.nodes.Add(boss);
+
+                for (int layer = segmentStart; layer < bossLayer - 1; layer++)
+                {
+                    // Keep each small map's existing non-crossing branch layout.
+                    for (int column = 0; column < width; column++)
+                        map.GetNode(NodeId(layer, column)).nextIds.Add(NodeId(layer + 1, column));
+                    int forcedBoundary = width > 1 ? random.Next(width - 1) : -1;
+                    for (int boundary = 0; boundary < width - 1; boundary++)
+                    {
+                        int direction = random.Next(3);
+                        if (boundary == forcedBoundary && direction == 0) direction = 1 + random.Next(2);
+                        if (direction == 1)
+                            map.GetNode(NodeId(layer, boundary)).nextIds.Add(NodeId(layer + 1, boundary + 1));
+                        else if (direction == 2)
+                            map.GetNode(NodeId(layer, boundary + 1)).nextIds.Add(NodeId(layer + 1, boundary));
+                    }
                 }
+                for (int column = 0; column < width; column++)
+                    map.GetNode(NodeId(bossLayer - 1, column)).nextIds.Add(boss.id);
+                if (bossLayer < battleCount - 1)
+                    for (int column = 0; column < width; column++)
+                        boss.nextIds.Add(NodeId(bossLayer + 1, column));
             }
-            for (int column = 0; column < width; column++)
-                map.GetNode(NodeId(battleCount - 2, column)).nextIds.Add(boss.id);
+            if (map.UsesPressureEncounters) RunEncounterGenerator.Populate(map);
             if (!map.TryValidate(out string error)) throw new InvalidOperationException(error);
             return map;
         }

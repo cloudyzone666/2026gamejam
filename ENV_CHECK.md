@@ -1,6 +1,107 @@
-# 卡面、书本、四操作与 4v4：交付及验证记录
+# Card_Cards：交付及验证记录
 
-## 最新交付：2026-11-29 三动作触发、目标显示与装备浮窗修复
+## 最新交付：2026-12-01 居中装备、五档稀有度与精简介绍
+
+依据：用户要求格内素材居中、移除下方装备名称，授权设计随游戏推进变得更稀有／更强的装备与外观；介绍中显示稀有度、隐藏零数值与空段落。
+
+- 背包、穿戴槽及拖动虚影统一四边6px居中显示等比素材，格内名称隐藏，名字仍显示在介绍。奖励候选保留可读的名称／稀有度。
+- 六类装备各有白普通／绿精良／蓝稀有／紫史诗／橙传说五档，共30款透明外观、30份局内装备定义。原普通短匕保持原图颜色，皮甲／鳞甲和两种饰品有独立材质／宝石差异，高档增加宝石与符纹。头盔继续备用，金币未使用。
+- 新生成的装备奖励按第1–4／5–8／9–12／13–16／17–24战分五档，从当档六件中随机三选一、不重复。非零整数属性和效果追加量按1／1.5／2／2.75／3.5倍向上取整，原0、效果倍率／类型／目标保持原样。高档使用独立后缀ID，不修改共享普通定义。
+- 介绍新增稀有度，只显示非零属性和有效效果；整端无内容则隐藏上／下端标题。旧装备、自带装备及旧存档已经生成的候选保持原值，不因读档重抽或自动升级；新规则仅作用于之后生成的奖励。继续兼容 `forest_run_24_v2`、存档格式2。
+
+**资源接线已保存，无需手动设置Inspector。**复用SampleScene／BattleView／RunView；本轮场景及Prefab与任务前字节一致。新增资源位于 `Assets/Art/Equipment/Variants/` 与 `Assets/Data/Run/Equipment/Upgrades/`。定向入口 `EquipmentArtAuthoring.ApplyRarities`；全量RunAuthoring重建后会复用同一入口，避免只剩普通池。未新增Layer／碰撞／动画或依赖，未改Unity、Packages或Project Settings。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及定向资源生成 | Unity 2022.3.62f3c1实际编译成功；导入30变体，原始6＋局内30装备引用保存，24升级定义生成 | `Logs/EquipmentRarity-Authoring.log`、`Logs/EquipmentRarity-Authoring.json` |
+| Editor真实Play Mode | 31项通过、运行错误0；北京时间16:54完成，Null图形、640×480，不证明渲染效果 | `Logs/EquipmentRarity-PlayMode.json`、`Logs/EquipmentRarity-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors / 1 warning；北京时间16:56完成，警告为无图形批处理环境无法更新探针 | `Logs/EquipmentRarity-WindowsBuild.json`、`Logs/EquipmentRarity-Build.log` |
+| Windows实际运行 | 31项通过、运行错误0；北京时间16:57完成，Direct3D11、1280×720、Microsoft YaHei | `Logs/EquipmentRarity-Player.json`、`Logs/EquipmentRarity-Player.log` |
+| 本轮运行覆盖 | 30变体／36定义／倍率；实际24场每组3个唯一同档装备；真实物品和拖动图标居中无名；传说鳞甲悬停只列有效值；第17战实际领取传说装→双击穿戴→存读档保持实例／变体／属性；第18战隔离旧普通待领奖励仍可继续领取；原招募／复活／技能／存档回归 | 两份报告的checks与inputDiagnostics；真实UI射线及组件事件派发，未注入物理或虚拟鼠标 |
+| 静态范围及资源保护 | 12普通定义除图标／稀有度外数据保持；升级数值、目标／效果倍率、30PNG及meta／GUID引用符合设计；章节只改奖励池，场景／Prefab／原meta／Packages／ProjectSettings保持基线，未删除资源 | `Logs/EquipmentRarity-StaticReview.json`、`Logs/EquipmentRarity-Baseline/` |
+| 本轮实际画面复核 | 已查看五档实际UI预览、精简后的传说鳞甲介绍、17战传说背包与奖励四图；图标居中且无格内名称，介绍无空属性／效果，奖励名称和稀有度完整 | `Logs/EquipmentRarity-Player-Screenshots/`；预览面板仅在验证中创建，不加入正常流程。Player截图来自URP相机／RenderTexture，并非桌面截图 |
+
+最新试玩入口：`Builds/EquipmentRarity/Windows/CardCards.exe`，须保留整个Windows输出目录。可观察验收：整备查看居中无名图标，悬停介绍检查稀有度；随着进度领取不同颜色与数值的装备，穿戴后检查属性，退出续档保留实例及档位。人工鼠标手感、原数值整局平衡和时长仍待试玩。五档设计表与简短技术学习报告见 `Docs/EquipmentRarity-Learning.md`。
+
+自动验证仅使用 `Logs/RunVerification-EquipmentRarity-Editor`／`Logs/RunVerification-EquipmentRarity-Player` 隔离存档；旧待领奖励兼容来自隔离夹具，不是用户真实存档前后哈希。流程夹具仍会压低敌人生命、调整测试资源及制造伤亡。构建自动补写URP资源已留在 `Logs/EquipmentRarity-UniversalRP-build-generated.asset`，项目中恢复本轮基线。未提交／推送，原有未提交修改及无关未跟踪文件保留。
+
+## 历史交付：2026-12-01 装备素材导入
+
+依据：用户提供 `武器.jpg`，要求导入装备素材、跳过首个金币；另确认头盔仅导入备用、不新增装备。
+
+- 四件素材拆为透明 PNG 并导入 `Assets/Art/Equipment/`。剑／胸甲／戒指分别绑定现有武器／护甲／饰品，原始和局内共12份装备配置已保存引用；头盔仅备用，金币未导入。
+- 背包、穿戴槽和拖动虚影由 `EquipmentItemView` 显示等比图标及名称，奖励由 `RunView` 显示左图右文。无图时回退名称；图标不拦截指针。未新增装备或更改属性、ID、奖励和存档规则。
+- 场景接线已完成：复用 `SampleScene` 的现有 BattleView／RunView，由脚本创建 Image 子对象；无需手动挂载或绑定 Inspector。本轮场景、Prefab、Layer、碰撞、动画、Packages及Project Settings均无需改动。定向编辑器入口为 `EquipmentArtAuthoring.Apply`，正常游玩无需运行作者菜单。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与素材导入 | Unity 2022.3.62f3c1实际编译通过；4张单Sprite及12份装备图标绑定完成 | `Logs/EquipmentArt-Import.log`、`Logs/EquipmentArt-Import.json` |
+| Editor真实Play Mode | 27项通过、运行错误0；北京时间16:09完成，Null图形、640×480，不代表渲染效果 | `Logs/EquipmentArt-PlayMode.json`、`Logs/EquipmentArt-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors / 1 warning；北京时间16:11完成，警告为无图形批处理无法更新环境／反射探针 | `Logs/EquipmentArt-WindowsBuild.json`、`Logs/EquipmentArt-Build.log` |
+| Windows实际运行 | 27项通过、运行错误0；北京时间16:12完成，Direct3D11、1280×720、Microsoft YaHei | `Logs/EquipmentArt-Player.json`、`Logs/EquipmentArt-Player.log` |
+| 本轮运行检查 | Editor覆盖4素材与12配置，Player覆盖实际引用的局内装备；三类实物图标、拖动虚影的Sprite及不拦输入；三个奖励图标正确，图标中心真实射线后点击仅领取对应装备一次。原单格拖放／穿脱、旧字段存档、24战招募及技能UI回归保持通过 | 两份运行报告的checks与inputDiagnostics；未注入物理或虚拟鼠标 |
+| 静态资源保护 | 130个非装备基线文件逐字节不变，包含场景／Prefab／URP／项目配置；12装备剔除新增icon及必要空contentId字段后精确还原基线，原数值不变。4张PNG和meta／GUID／资源引用完整，头盔无装备绑定 | `Logs/EquipmentArt-StaticReview.json`、`Logs/EquipmentArt-Baseline/hashes.json`；C#／Markdown差异空白检查通过，Unity序列化空字段格式沿用原样 |
+| 本轮画面复核 | 已实际查看透明素材棋盘预览及Player背包／穿戴槽、拖动虚影、奖励三图；白底已去除，戒指内孔透明，图标等比，名称与奖励说明完整 | `Logs/EquipmentArt-Extracted.png`、`Logs/EquipmentArt-Player-Screenshots/EquipmentArt-*.png`；Player图为URP相机／RenderTexture渲染，不是桌面窗口截图 |
+
+最新试玩入口：`Builds/EquipmentArt/Windows/CardCards.exe`，需保留整个 Windows 输出目录。可观察验收：整备时检查武器、护甲、饰品图标；双击穿脱、拖到空槽／占用槽验证交互；胜利后在奖励图标上点击领取。人工鼠标操作手感仍待用户试玩。
+
+自动验证仅使用 `Logs/RunVerification-EquipmentArt-Editor`／`Logs/RunVerification-EquipmentArt-Player` 隔离存档；流程夹具会改变测试敌方生命及队伍资源，不能证明原数值整局平衡。Unity构建自动补写的URP资产已另存 `Logs/EquipmentArt-UniversalRP-build-generated.asset` 并恢复本轮快照。未安装依赖、修改引擎或输入版本，未提交／推送。素材处理、核心API和学习练习见 `Docs/EquipmentArt-Learning.md`。
+
+## 历史交付：2026-12-01 白色角色卡、悬停招募与单格装备
+
+依据：用户要求角色卡底换成参考图那样的白色矩形，选人只显示卡面、悬停查看具体信息，所有装备改为1×1并取消多格占位。本轮复用现有立绘，不用参考图替换角色。
+
+- 战场双方、角色正背面与招募卡均使用白色矩形底；原血条、护盾、敌方意图、旋转及受击短暂闪红保留。
+- 招募界面默认只显示三张角色卡。悬停显示姓名、职业、初始实际属性、射程、自带装备及空技能槽；离开、禁用或招募后关闭。浮窗不拦截点击，点击卡片仍直接招募。
+- 共享背包保持15个独立位置（5×3排列），每件装备只占一个位置。取消多格拼放和右键／R转向，保留拖动、双击穿脱、部位限制及原装备属性；12份装备资产均为1×1、不转向。历史尺寸和存档转向仍能读取，运行时统一单格，装备ID及原锚点位置保留。
+
+**场景与Prefab接线已保存，无需手动挂载或绑定Inspector。**`CharacterCard.prefab/CardVisual/CardBackground`改为白底；`SampleScene/Canvas/RunInterface/RecruitPanel`调整三张卡布局，新增`RecruitTooltip`并绑定RunView。`RecruitCardTooltipTarget`由RunView初始化时挂到候选按钮；复用BookTooltipView处理浮窗。作者工具入口为`RunAuthoring.ApplyCardSlots`，正常游玩无需执行菜单。未安装依赖、改变Unity／输入／URP版本或修改Project Settings。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及接线 | 实际Unity 2022.3.62f3c1编译成功，Prefab白底和招募浮窗接线已保存 | `Logs/CardSlots-Authoring.log`、`Logs/CardSlots-authoring.json` |
+| Editor真实Play Mode | 25项通过、运行错误0；北京时间2026-12-01 15:09完成，Null图形、640×480 | `Logs/CardSlots-PlayMode.json`、`Logs/CardSlots-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors / 1 warning；北京时间15:11完成；警告为无图形批处理无法更新环境／反射探针 | `Logs/CardSlots-WindowsBuild.json`、`Logs/CardSlots-Build.log`；输出`Builds/CardSlots/Windows/CardCards.exe` |
+| Windows实际运行 | 25项通过、运行错误0；北京时间15:12完成，Direct3D11、1280×720、Microsoft YaHei | `Logs/CardSlots-Player.json`、`Logs/CardSlots-Player.log` |
+| 本轮运行断言 | 实际双方正背白卡；招募卡无常显详情、三候选悬停准确且不挡点击、退出／禁用／领取后关闭；15件容量、第16件拒绝；双击穿脱保持实例；偏心抓取拖到空槽成功、已占槽红预览与完整回滚；旧尺寸／转向存档兼容；原24战、三次招募、回归与技能UI回归保持通过 | 两份报告checks与inputDiagnostics；经过真实UI射线及组件监听器派发，未注入物理或虚拟鼠标 |
+| 静态与序列化审计 | 场景504→519对象，新增15、删除0；29个旧对象改动均限招募布局、文字隐藏和浮窗绑定。Prefab99对象，仅白底Image改变，98个保持原样；125个Assets meta完整，GUID与引用无问题 | `Logs/CardSlots-StaticReview.json`；C#／Markdown差异空白检查通过 |
+| 保护范围 | 112个受保护文件与本轮开始快照逐字节一致；构建补写的URP资产另存Logs并恢复原值，既有章节、队伍、技能、美术及项目配置保留 | `Logs/CardSlots-ProtectedReview.json`、`Logs/CardSlots-Baseline/`、`Logs/CardSlots-UniversalRP-build-generated.asset` |
+| 本轮实际画面复核 | 查看招募默认、悬停详情、战斗／单格背包、装备技能奖励四图，白底、完整立绘及浮窗文字显示正常 | `Logs/CardSlots-Player-Screenshots/`；实际Player内URP相机／RenderTexture渲染，不是桌面窗口截图，其余生成图未逐张重查 |
+
+自动测试只使用`Logs/RunVerification-CardSlots-Editor`和`Logs/RunVerification-CardSlots-Player`隔离存档，未打开正常用户存档。本轮旧档兼容证据来自带旧转向字段的隔离夹具；没有用户实际旧存档前后哈希。流程夹具仍会压低敌方生命、补充测试资源及制造伤亡，不证明整局平衡、时长或真实鼠标手感。原有未提交修改保留，本轮未提交或推送。
+
+中间失败证据保留在`Logs/CardSlots-PlayMode-argument-failure.log`、`CardSlots-PlayMode-fixture-failure.*`和`CardSlots-PlayMode-ui-frame-failure.*`：分别为启动参数拼写错误、验证器直接JSON克隆将空奖励物化、界面激活同帧射线深度尚未更新。已修正参数、夹具空字段及真实帧等待，最终报告通过；没有放宽射线或存档校验。Unity序列化空字段尾空格沿用原格式，不宣称全量`git diff --check`通过。
+
+用户可观察验收：运行`Builds/CardSlots/Windows/CardCards.exe`，查看战场白卡和一格一件装备；整备时双击穿脱，拖到空槽成功、占用槽拒绝；第4战招募页默认仅卡片，移动鼠标显示／隐藏详情，点击后只加入一人。需要保留整个Windows输出目录。技术学习报告见`Docs/CardSlots-Learning.md`，重点为指针事件、浮窗点击穿透、单格实例边界和原子移动。
+
+## 历史交付：2026-11-30 压力敌群、二十四战与招募
+
+依据：用户审查并逐项确认数值、概率行为、护盾、三张分支地图、招募与战后回归规则后，明确授权“执行”。本轮定稿见 `Docs/Plans/2026-11-30-progression-design.md`，覆盖历史八战及永久阵亡规则。
+
+- 一局三张八战分支地图，第8、16、24场为Boss；前两场结算后换图，第24场结算后通关。每场按正整数总压力随机生成1–4只敌人，生命18×压力、攻击与防御加盾3×压力；攻防偏好按2:1、1:2、1:1概率执行。意图预告与实际行动一致，敌人开场0盾、无上限，旧盾在下一次敌方回合开始清除。
+- 无名剑客单人开局；第4、8、16场胜利后强制三选一招募，队伍1→2→3→4。同次候选不同，允许同款重复入队，各自具有独立实例ID、装备和技能。新人满血、默认正面、空技能、自带配置装备，加入队尾。倒下队员胜利后原实例1血回归；存活者不免费恢复，全灭仍失败。
+- 结算顺序为回归→招募→装备／技能奖励→继续。奖励档位随24战逐步提升。候选、领取状态、敌群与种子持久化；新版使用独立的 `CardCards/forest_run_24_v2/run.json`、格式版本2，旧八战存档保留。
+
+**场景接线已保存，无需手工挂载或绑定Inspector。**沿用 `Assets/Scenes/SampleScene.unity`、`RunRoot`、`BattleRoot`；新增 `Canvas/RunInterface/RecruitPanel` 并绑定三张候选立绘、按钮与说明。`RunAuthoring.ApplyProgression` 为本轮定向接线入口，正常打开场景即可运行。未新增Layer、碰撞、动画事件或依赖，未更改Unity版本、Packages或Project Settings。
+
+| 本轮实际检查 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与定向接线 | 实际Unity编译成功，章节设置与招募界面已保存；原职业、技能、装备、书本与立绘继续复用 | `Logs/Progression-Authoring.log`、`Logs/Progression-authoring.json` |
+| Editor真实Play Mode | 22项通过，运行错误0；北京时间2026-11-30 16:51完成。Unity 2022.3.62f3c1、Null图形、640×480，仅证明规则与流程 | `Logs/Progression-PlayMode.json`、`Logs/Progression-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors / 1 warning；北京时间16:52完成。警告为无图形批处理无法更新环境／反射探针 | `Logs/Progression-WindowsBuild.json`、`Logs/Progression-Build.log`；输出 `Builds/Progression/Windows/CardCards.exe` |
+| Windows实际运行 | 22项通过，运行错误0；北京时间16:54完成。Direct3D11、1280×720、Microsoft YaHei | `Logs/Progression-Player.json`、`Logs/Progression-Player.log` |
+| 自动回归范围 | 512组种子地图、整数压力与偏好概率、攻防意图及临时盾、全部24战、4/8/16真实招募按钮、三阶段切换、1血回归、同款独立实例、候选与领取读档、事件重入防护、全灭重开及既有技能UI回归 | 上述报告的checks与inputDiagnostics；经过真实UI射线及监听器派发，未注入物理或虚拟鼠标 |
+| 资源保护 | 136个受保护文件与任务前快照逐字节一致；构建自动补写的URP资产已另存Logs并恢复；Assets无缺失meta | `Logs/Progression-ProtectedReview.json`、`Logs/Progression-Baseline/`、`Logs/Progression-UniversalRP-build-generated.asset` |
+| 场景与静态差异 | 场景新增55对象、旧对象删除0；447个旧对象完全一致，仅RunView增加招募绑定、RunInterface增加面板子引用。新引用完整，Assets缺失meta／重复GUID均为0 | `Logs/Progression-FinalSceneReview.json`；C#／Markdown差异及新增文件空白检查通过 |
+| 画面复核 | 实际查看战斗、招募、奖励、第二／第三地图、通关与失败七张图，文字与主要控件完整可读 | `Logs/Progression-Player-Screenshots/`；实际Player内URP相机／RenderTexture渲染，不是桌面窗口截图 |
+
+验证仅使用 `Logs/RunVerification-Progression-Editor` 和 `Logs/RunVerification-Progression-Player` 隔离存档，未用正常游戏启动读写用户存档；本轮未建立用户旧存档的前后哈希证据。自动夹具会压低敌人生命、补充测试队员资源并制造伤亡，**不能证明原始数值整局可通关、目标时长或鼠标操作手感**。人工试玩与数值平衡仍待验收。未提交或推送，原有无关未跟踪文件保留。
+
+场景原有对象及LF换行格式保留。Unity新生成的17组空 `m_Name`／`m_EditorClassIdentifier` 字段沿用Unity尾空格格式，因此全量 `git diff --check` 会提示这些字段；未对序列化文件作整体空白规范化，也不将全量检查描述为通过。
+
+用户可观察验收：正常运行 `Builds/Progression/Windows/CardCards.exe`，确认从单人开始、敌人攻防预告与行动一致；第4场先招募再领奖；第8／16场完成奖励后换图，第24场通关；战斗中倒下的队员胜利后1血回归。请保留整个Windows输出目录。技术学习报告见 `Docs/Progression-Learning.md`，重点为模板与实例分离、胜利结算顺序、保存随机结果和事件重入防护。
+
+## 历史交付：2026-11-29 三动作触发、目标显示与装备浮窗修复
 
 依据：用户本轮授权“有 Bug 就改”，并明确确认：恢复 Unity 原有职业基础词条，按“职业→装备→装配技能”叠加；技能读取行动前当前形态，所有效果结束后再旋转／翻面；职业具体数值沿用原配置。全体效果按实时射程判定，前排阵亡后进入射程的后排可以命中。这些决定覆盖下方 2026-11-27 的“技能替换职业、行动后读数”记录；其他已确认局内规则保持有效。
 

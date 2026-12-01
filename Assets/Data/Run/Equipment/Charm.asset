@@ -14,10 +14,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   contentId: equipment_charm
   displayName: "\u62A4\u7B26"
+  icon: {fileID: 21300000, guid: f3b67f072e9cf1e49b91c963034b9dce, type: 3}
+  rarity: 0
   kind: 2
   width: 1
   height: 1
-  canRotate: 1
+  canRotate: 0
   description: "\u9759\u7F6E\u6216\u65CB\u8F6C\u65F6\uFF0C\u5FAE\u5F31\u7684\u955C\u5149\u4FEE\u590D\u6301\u6709\u8005\u7684\u4F24\u53E3\u3002"
   top:
     attack: 0

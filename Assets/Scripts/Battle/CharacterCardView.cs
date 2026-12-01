@@ -74,6 +74,9 @@ namespace CardCards.Battle
             unit = battleUnit;
             onClicked = clickCallback;
             foreach (Text text in GetComponentsInChildren<Text>(true)) text.font = font;
+            // A sprite-free Image renders a plain rectangle behind the existing artwork.
+            cardBackground.sprite = null;
+            cardBackground.type = Image.Type.Simple;
             cardButton.onClick.AddListener(HandleClicked);
         }
 
@@ -82,8 +85,7 @@ namespace CardCards.Battle
         {
             if (unit == null) return;
             cardButton.interactable = canClick && unit.IsAlive;
-            baseColor = unit.IsEnemy
-                ? new Color(0.30f, 0.15f, 0.20f, 1f) : unit.IsBack ? new Color(0.28f, 0.18f, 0.37f, 1f) : new Color(0.13f, 0.23f, 0.34f, 1f);
+            baseColor = Color.white;
             if (hitRoutine == null) cardBackground.color = baseColor;
             UpdateDamageFeedback();
             UpdateVisualWidth();
@@ -117,7 +119,7 @@ namespace CardCards.Battle
             SetActive(intentText, unit.IsEnemy);
             if (unit.IsEnemy)
             {
-                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：攻击 {unit.NextIntentDamage}";
+                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{unit.NextIntentDescription}";
             }
             else UpdatePose();
         }
@@ -144,12 +146,14 @@ namespace CardCards.Battle
             SetActive(armorTrack, true);
             SetActive(armorFill, true);
             SetActive(armorText, true);
-            if (armorText != null) armorText.text = $"护盾 {unit.CurrentArmor} / {unit.MaxArmor}";
+            if (armorText != null) armorText.text = unit.UsesPressureBehavior
+                ? $"护盾 {unit.CurrentArmor}" : $"护盾 {unit.CurrentArmor} / {unit.MaxArmor}";
             if (armorFill == null) return;
             armorFill.type = Image.Type.Filled;
             armorFill.fillMethod = Image.FillMethod.Horizontal;
             armorFill.fillOrigin = (int)Image.OriginHorizontal.Left;
-            armorFill.fillAmount = unit.MaxArmor > 0 ? Mathf.Clamp01((float)unit.CurrentArmor / unit.MaxArmor) : 0f;
+            int shieldScale = unit.UsesPressureBehavior ? Mathf.Max(unit.Defense, unit.CurrentArmor) : unit.MaxArmor;
+            armorFill.fillAmount = shieldScale > 0 ? Mathf.Clamp01((float)unit.CurrentArmor / shieldScale) : 0f;
             armorFill.color = new Color(0.30f, 0.64f, 0.91f, 1f);
             armorFill.raycastTarget = false;
         }

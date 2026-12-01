@@ -23,6 +23,147 @@ namespace CardCards.EditorTools
         private static readonly Color ButtonColor = new Color(.25f, .39f, .30f, 1f);
         private static Font Font => Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
+        [MenuItem("Card Cards/Authoring/Apply White Cards and Single Slots")]
+        public static void ApplyCardSlots()
+        {
+            const string cardPath = "Assets/Prefabs/Battle/CharacterCard.prefab";
+            GameObject card = PrefabUtility.LoadPrefabContents(cardPath);
+            try
+            {
+                Image background = card.transform.Find("CardVisual/CardBackground").GetComponent<Image>();
+                background.sprite = null;
+                background.type = Image.Type.Simple;
+                background.color = Color.white;
+                PrefabUtility.SaveAsPrefabAsset(card, cardPath);
+            }
+            finally { PrefabUtility.UnloadPrefabContents(card); }
+
+            var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            RunView view = UnityEngine.Object.FindObjectOfType<RunView>(true);
+            if (view == null) throw new InvalidOperationException("Existing run interface is required.");
+            BuildRecruitmentInterface(view.transform as RectTransform, view);
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save card recruitment UI.");
+            AssetDatabase.SaveAssets();
+            Directory.CreateDirectory("Logs");
+            File.WriteAllText("Logs/CardSlots-authoring.json",
+                "{\"success\":true,\"whiteCardBackground\":true,\"recruitmentHoverWired\":true,\"scene\":\"" + ScenePath + "\"}");
+            Debug.Log("White card prefab and portrait-only recruitment with hover details saved.");
+        }
+
+        // Updates only the confirmed progression settings and new recruitment UI.
+        // Existing character, equipment, skill and book assets are not regenerated.
+        [MenuItem("Card Cards/Authoring/Apply 24 Battle Progression")]
+        public static void ApplyProgression()
+        {
+            RunChapterDefinition chapter = AssetDatabase.LoadAssetAtPath<RunChapterDefinition>(ChapterPath);
+            if (chapter == null || chapter.partyTemplate == null || chapter.partyTemplate.allies.Length < 3)
+                throw new InvalidOperationException("Existing chapter and recruitment templates are required.");
+            ConfigureProgression(chapter);
+
+            var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            RunView view = UnityEngine.Object.FindObjectOfType<RunView>(true);
+            if (view == null) throw new InvalidOperationException("Existing run interface is required.");
+            BuildRecruitmentInterface(view.transform as RectTransform, view);
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save recruitment scene wiring.");
+            AssetDatabase.SaveAssets();
+            Directory.CreateDirectory("Logs");
+            File.WriteAllText("Logs/Progression-authoring.json", JsonUtility.ToJson(new ProgressionAuthoringReport(), true));
+            Debug.Log("24 battle progression saved: three maps, pressure encounters, one initial ally and recruitment UI.");
+        }
+
+        private static void ConfigureProgression(RunChapterDefinition chapter)
+        {
+            chapter.chapterId = "forest_run_24_v2";
+            chapter.displayName = "林间远征";
+            chapter.usePressureEncounters = true;
+            chapter.initialPartySize = 1;
+            chapter.initialAllyId = "draft_ally_1";
+            chapter.rewardTiers = new int[24];
+            for (int i = 0; i < chapter.rewardTiers.Length; i++) chapter.rewardTiers[i] = Math.Min(5, i / 4 + 1);
+            EditorUtility.SetDirty(chapter);
+        }
+
+        [Serializable] private sealed class ProgressionAuthoringReport
+        {
+            public bool success = true;
+            public string chapterId = "forest_run_24_v2";
+            public int battles = 24;
+            public int stages = 3;
+            public int initialPartySize = 1;
+            public int[] recruitmentBattles = { 4, 8, 16 };
+        }
+
+        private static void BuildRecruitmentInterface(RectTransform root, RunView view)
+        {
+            RectTransform recruitment = FullPanel("RecruitPanel", root, Panel);
+            TextAt("Title", recruitment, "选择一名旅伴", 640, 65, 1100, 48, 30, Paper);
+            Text hint = TextAt("Hint", recruitment, "悬停查看详情，点击角色卡加入队伍", 640, 120, 1100, 42, 18, Paper);
+            var choices = new Button[3];
+            var portraits = new Image[3];
+            for (int i = 0; i < choices.Length; i++)
+            {
+                choices[i] = ButtonAt("Recruit_" + i, recruitment, "", 280 + i * 360, 380, 248, 400, 16);
+                Image card = choices[i].GetComponent<Image>();
+                card.sprite = null;
+                card.type = Image.Type.Simple;
+                card.color = Color.white;
+                ColorBlock colors = choices[i].colors;
+                colors.normalColor = colors.selectedColor = Color.white;
+                colors.highlightedColor = new Color(1f, .96f, .84f);
+                colors.pressedColor = new Color(.87f, .82f, .70f);
+                choices[i].colors = colors;
+                Text label = choices[i].GetComponentInChildren<Text>(true);
+                label.gameObject.SetActive(false);
+                RectTransform portrait = RectAt("Portrait", choices[i].transform, 124, 200, 236, 388);
+                Image image = portrait.GetComponent<Image>();
+                if (image == null) image = portrait.gameObject.AddComponent<Image>();
+                image.preserveAspect = true;
+                image.raycastTarget = false;
+                image.color = Color.white;
+                portraits[i] = image;
+            }
+            Text footer = TextAt("Footer", recruitment, "", 640, 670, 1120, 42, 17, Paper);
+            footer.gameObject.SetActive(false);
+
+            RectTransform tooltipRoot = FullRect("RecruitTooltip", recruitment);
+            BookTooltipView tooltip = tooltipRoot.GetComponent<BookTooltipView>();
+            if (tooltip == null) tooltip = tooltipRoot.gameObject.AddComponent<BookTooltipView>();
+            RectTransform tooltipPanel = RectAt("Panel", tooltipRoot, 640, 360, 386, 330);
+            Image backing = tooltipPanel.GetComponent<Image>();
+            if (backing == null) backing = tooltipPanel.gameObject.AddComponent<Image>();
+            backing.color = new Color(.96f, .94f, .85f, .99f);
+            backing.raycastTarget = false;
+            Text title = TextAt("Title", tooltipPanel, "", 193, 24, 358, 28, 20, Ink);
+            title.alignment = TextAnchor.MiddleLeft;
+            title.rectTransform.anchorMin = new Vector2(0, 1);
+            title.rectTransform.anchorMax = new Vector2(1, 1);
+            title.rectTransform.pivot = new Vector2(.5f, 1f);
+            title.rectTransform.anchoredPosition = new Vector2(0, -10);
+            title.rectTransform.sizeDelta = new Vector2(-28, 30);
+            Text body = TextAt("Body", tooltipPanel, "", 193, 180, 358, 270, 17, Ink);
+            body.alignment = TextAnchor.UpperLeft;
+            body.rectTransform.anchorMin = Vector2.zero;
+            body.rectTransform.anchorMax = Vector2.one;
+            body.rectTransform.offsetMin = new Vector2(14, 12);
+            body.rectTransform.offsetMax = new Vector2(-14, -44);
+            Bind(tooltip, "panel", tooltipPanel);
+            Bind(tooltip, "titleText", title);
+            Bind(tooltip, "bodyText", body);
+            tooltipPanel.gameObject.SetActive(false);
+            Bind(view, "recruitTooltip", tooltip);
+            recruitment.gameObject.SetActive(false);
+            Bind(view, "recruitPanel", recruitment.gameObject);
+            BindArray(view, "recruitChoices", choices);
+            var data = new SerializedObject(view);
+            SerializedProperty images = data.FindProperty("recruitPortraits");
+            images.arraySize = portraits.Length;
+            for (int i = 0; i < portraits.Length; i++) images.GetArrayElementAtIndex(i).objectReferenceValue = portraits[i];
+            data.ApplyModifiedPropertiesWithoutUndo();
+            Bind(view, "recruitHint", hint);
+        }
+
         [MenuItem("Card Cards/Authoring/Apply Draft Run")]
         public static void Apply()
         {
@@ -123,6 +264,7 @@ namespace CardCards.EditorTools
                     variant = draft.variant == "Boss" ? 1 : draft.variant[0] - 'A', enemies = enemies
                 };
             }
+            ConfigureProgression(chapter);
             chapter = Store(chapter, ChapterPath);
             AssetDatabase.SaveAssets();
 
@@ -155,7 +297,8 @@ namespace CardCards.EditorTools
             Directory.CreateDirectory("Logs");
             File.WriteAllText("Logs/Run-authoring.json", "{\"success\":true,\"contentApproved\":false,\"skills\":" + skills.Count
                 + ",\"encounters\":" + chapter.encounters.Length + ",\"originalBookLayoutRetained\":true,\"originalBattleAssetsRetained\":true}");
-            Debug.Log("Draft run content and UI saved: 25 budget-validated skills, eight battle layers, supplied forest background; book layout retained.");
+            EquipmentArtAuthoring.ApplyRarities();
+            Debug.Log("Draft content and UI saved with confirmed 24 battle progression; book layout retained.");
         }
 
         private static Dictionary<EquipmentDefinition, EquipmentDefinition> CreateEquipment()
@@ -169,6 +312,8 @@ namespace CardCards.EditorTools
                 EquipmentDefinition clone = UnityEngine.Object.Instantiate(source);
                 clone.name = name;
                 clone.contentId = "equipment_" + name.ToLowerInvariant();
+                clone.width = clone.height = 1;
+                clone.canRotate = false;
                 result.Add(source, Store(clone, "Assets/Data/Run/Equipment/" + name + ".asset"));
             }
             return result;
@@ -258,6 +403,7 @@ namespace CardCards.EditorTools
             Bind(view, "newRunButton", restart); Bind(view, "viewMapButton", viewMap); Bind(view, "equippedSkillButton", skill);
             Bind(view, "runHeader", header); Bind(view, "messageText", message); Bind(view, "detailsPanel", details.gameObject);
             Bind(view, "detailsText", detailsText); Bind(view, "closeDetails", close);
+            BuildRecruitmentInterface(root, view);
             root.SetAsLastSibling();
             return view;
         }

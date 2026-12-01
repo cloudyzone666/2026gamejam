@@ -11,9 +11,15 @@ namespace CardCards.Battle
         private readonly int baseHealth;
         private readonly int baseArmor;
         private readonly InventoryGridState[] equipmentGrids;
+        private readonly bool usesPressureBehavior;
+        private readonly int pressureIntentAmount;
+        private readonly EnemyBehaviorPreference behaviorPreference;
         private int intentIndex;
+        private uint enemyIntentState;
+        private EnemyIntentKind nextIntentKind;
 
         public string Name { get; }
+        public string InstanceId { get; }
         public AllyDefinition SourceDefinition { get; }
         public Sprite Portrait { get; }
         public bool IsEnemy { get; }
@@ -36,16 +42,22 @@ namespace CardCards.Battle
         public FormDefinition BackForm { get; }
         public FormDefinition CurrentForm => IsEnemy ? null : IsBack ? BackForm : IsRotated ? FrontBottom : FrontTop;
         public bool IsAlive => CurrentHealth > 0;
-        public int NextIntentDamage => IsEnemy ? intentDamage[intentIndex] : 0;
+        public bool UsesPressureBehavior => IsEnemy && usesPressureBehavior;
+        public EnemyIntentKind NextIntentKind => UsesPressureBehavior ? nextIntentKind : EnemyIntentKind.Attack;
+        public int NextIntentAmount => !IsEnemy ? 0 : usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
+        public int NextIntentDamage => NextIntentKind == EnemyIntentKind.Attack ? NextIntentAmount : 0;
+        public string NextIntentDescription => NextIntentKind == EnemyIntentKind.Attack
+            ? $"攻击 {NextIntentAmount}" : $"防御 · 自身护盾 +{NextIntentAmount}";
         public IReadOnlyList<EquipmentSlotDefinition> EquipmentSlots { get; }
         public IReadOnlyList<BuffDefinition> Buffs { get; }
         public IReadOnlyList<InventoryGridState> EquipmentGrids => equipmentGrids;
 
-        public BattleUnitState(AllyDefinition source, bool includeStartingEquipment = true)
+        public BattleUnitState(AllyDefinition source, bool includeStartingEquipment = true, string instanceId = null)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             SourceDefinition = source;
             Name = source.name;
+            InstanceId = string.IsNullOrWhiteSpace(instanceId) ? Guid.NewGuid().ToString("N") : instanceId;
             Portrait = source.portrait;
             IsEnemy = false;
             baseHealth = source.baseHealth;
@@ -75,16 +87,29 @@ namespace CardCards.Battle
         public BattleUnitState(EnemyDefinition source)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
+            if (!source.TryValidate(out string error)) throw new ArgumentException(error, nameof(source));
             Name = source.name;
+            InstanceId = Guid.NewGuid().ToString("N");
             Portrait = source.portrait;
             IsEnemy = true;
+            usesPressureBehavior = source.usePressureBehavior;
+            pressureIntentAmount = usesPressureBehavior ? source.pressure * 3 : 0;
+            behaviorPreference = source.behaviorPreference;
             MaxHealth = source.maxHealth;
-            MaxArmor = source.maxArmor;
+            MaxArmor = usesPressureBehavior ? 0 : source.maxArmor;
             CurrentHealth = MaxHealth;
             CurrentArmor = MaxArmor;
-            intentDamage = (int[])source.intentDamage.Clone();
+            intentDamage = usesPressureBehavior ? Array.Empty<int>() : (int[])source.intentDamage.Clone();
             AttackRange = source.attackRange;
-            Attack = NextIntentDamage;
+            if (usesPressureBehavior)
+            {
+                enemyIntentState = unchecked((uint)source.intentSeed) ^ 0xA341316Cu;
+                if (enemyIntentState == 0) enemyIntentState = 0x6D2B79F5u;
+                RollEnemyIntent();
+                Attack = pressureIntentAmount;
+                Defense = pressureIntentAmount;
+            }
+            else Attack = NextIntentDamage;
             equipmentGrids = Array.Empty<InventoryGridState>();
             EquipmentSlots = Array.Empty<EquipmentSlotDefinition>();
             Buffs = Array.Empty<BuffDefinition>();
@@ -128,7 +153,20 @@ namespace CardCards.Battle
 
         internal void GainArmor(int amount)
         {
-            if (IsAlive && amount > 0) CurrentArmor = Mathf.Min(MaxArmor, CurrentArmor + amount);
+            if (!IsAlive || amount <= 0) return;
+            CurrentArmor = UsesPressureBehavior
+                ? (int)Math.Min(int.MaxValue, (long)CurrentArmor + amount)
+                : Mathf.Min(MaxArmor, CurrentArmor + amount);
+        }
+
+        public void ClearTemporaryEnemyArmor()
+        {
+            if (UsesPressureBehavior) CurrentArmor = 0;
+        }
+
+        public void ReviveAfterBattle()
+        {
+            if (!IsEnemy && !IsAlive) CurrentHealth = 1;
         }
 
         public EquipmentEndDefinition GetEquipmentEnd(EquipmentInstance item)
@@ -197,7 +235,7 @@ namespace CardCards.Battle
         }
 
         // Loading restores resources after equipment and form-dependent maxima are rebuilt.
-        // No healing or resurrection is performed at an encounter boundary.
+        // Loading never heals or revives; battle settlement calls ReviveAfterBattle explicitly.
         public void RestorePersistentState(int health, int armor, bool isBack, bool isRotated, SkillDefinition skill)
         {
             if (IsEnemy) throw new InvalidOperationException("只能恢复我方局内状态。");
@@ -227,8 +265,32 @@ namespace CardCards.Battle
         internal void AdvanceIntent()
         {
             if (!IsEnemy) return;
+            if (usesPressureBehavior)
+            {
+                RollEnemyIntent();
+                return;
+            }
             intentIndex = (intentIndex + 1) % intentDamage.Length;
             Attack = NextIntentDamage;
+        }
+
+        private void RollEnemyIntent()
+        {
+            uint total = behaviorPreference == EnemyBehaviorPreference.Balanced ? 2u : 3u;
+            uint threshold = unchecked(0u - total) % total;
+            uint sample;
+            do
+            {
+                uint value = enemyIntentState;
+                value ^= value << 13;
+                value ^= value >> 17;
+                value ^= value << 5;
+                enemyIntentState = value;
+                sample = value;
+            }
+            while (sample < threshold);
+            uint attackWeight = behaviorPreference == EnemyBehaviorPreference.Attack ? 2u : 1u;
+            nextIntentKind = sample % total < attackWeight ? EnemyIntentKind.Attack : EnemyIntentKind.Defend;
         }
 
         private void AddStartingEquipment(EquipmentDefinition equipment)
@@ -238,13 +300,8 @@ namespace CardCards.Battle
             foreach (InventoryGridState grid in equipmentGrids)
             {
                 if (grid.AllowedKind != equipment.kind) continue;
-                for (int orientation = 0; orientation < 2; orientation++)
-                {
-                    bool rotated = orientation == 1;
-                    if (rotated && !equipment.canRotate) break;
-                    if (grid.TryFindSpace(item, rotated, out int x, out int y) &&
-                        grid.TryAdd(item, x, y, rotated, out _)) return;
-                }
+                if (grid.TryFindSpace(item, false, out int x, out int y) &&
+                    grid.TryAdd(item, x, y, false, out _)) return;
             }
             throw new ArgumentException($"{Name} 的初始装备“{equipment.displayName}”无法放入对应装备区。");
         }

@@ -55,7 +55,7 @@ namespace CardCards.Run
             {
                 if (ally == null || string.IsNullOrWhiteSpace(ally.definitionId) ||
                     string.IsNullOrWhiteSpace(ally.instanceId) || !unitIds.Add(ally.instanceId) ||
-                    ally.health < 0 || ally.armor < 0 || ally.formationIndex < 0 ||
+                    ally.health < 0 || ally.armor < 0 || ally.formationIndex < 0 || ally.formationIndex >= allies.Count ||
                     !positions.Add(ally.formationIndex) || ally.equipment == null)
                     return Fail("角色存档的定义、实例、生命、护盾或站位无效。", out error);
                 var slots = new HashSet<int>();
@@ -88,10 +88,15 @@ namespace CardCards.Run
         public List<string> skillOptions = new List<string>();
         public bool equipmentResolved;
         public bool skillResolved;
+        public bool recruitRequired;
+        public List<string> recruitOptions = new List<string>();
+        public bool recruitResolved;
+        public string chosenRecruitId;
         // An empty choice plus a resolved flag means this reward was skipped.
         public string chosenEquipmentId;
         public string chosenSkillId;
-        public bool IsComplete => equipmentResolved && skillResolved;
+        public bool IsRecruitmentComplete => !recruitRequired || recruitResolved;
+        public bool IsComplete => equipmentResolved && skillResolved && IsRecruitmentComplete;
 
         public bool TryResolveEquipment(string definitionId, out string error)
         {
@@ -101,6 +106,13 @@ namespace CardCards.Run
         public bool TryResolveSkill(string definitionId, out string error)
         {
             return TryResolve(definitionId, skillOptions, ref skillResolved, ref chosenSkillId, out error);
+        }
+
+        public bool TryResolveRecruit(string definitionId, out string error)
+        {
+            if (!recruitRequired || string.IsNullOrWhiteSpace(definitionId))
+            { error = "本战无需招募，或尚未选择角色；招募不能跳过。"; return false; }
+            return TryResolve(definitionId, recruitOptions, ref recruitResolved, ref chosenRecruitId, out error);
         }
 
         private static bool TryResolve(string id, List<string> options, ref bool resolved, ref string chosen, out string error)
@@ -120,6 +132,12 @@ namespace CardCards.Run
                 !ValidChoice(equipmentResolved, chosenEquipmentId, equipmentOptions) ||
                 !ValidChoice(skillResolved, chosenSkillId, skillOptions))
             { error = "奖励存档存在空 ID、重复候选或非法兑现状态。"; return false; }
+            if (!ValidOptions(recruitOptions) ||
+                (recruitRequired && (recruitOptions.Count != 3 ||
+                    (recruitResolved != !string.IsNullOrEmpty(chosenRecruitId)) ||
+                    !ValidChoice(recruitResolved, chosenRecruitId, recruitOptions))) ||
+                (!recruitRequired && (recruitOptions.Count != 0 || recruitResolved || !string.IsNullOrEmpty(chosenRecruitId))))
+            { error = "招募候选或领取状态无效；招募必须三选一且不能跳过。"; return false; }
             error = string.Empty;
             return true;
         }
@@ -142,7 +160,7 @@ namespace CardCards.Run
     [Serializable]
     public sealed class RunProgress
     {
-        public const int CurrentFormatVersion = 1;
+        public const int CurrentFormatVersion = 2;
         public int formatVersion = CurrentFormatVersion;
         public int seed;
         public uint randomState = 0x6D2B79F5u;
@@ -205,8 +223,81 @@ namespace CardCards.Run
             }
             if (stage == RunStage.Rewards && (rewards == null || rewards.nodeId != currentNodeId))
                 return Fail("奖励阶段缺少本战候选。", out error);
-            if (stage == RunStage.Won && (current == null || !current.isBoss || !completed.Contains(current.id)))
+            if (stage == RunStage.Won && (current == null || !map.IsFinalNode(current) || !completed.Contains(current.id)))
                 return Fail("通关状态缺少章末 Boss 胜利记录。", out error);
+            if (map.UsesPressureEncounters && !ValidateRecruitment(current, out error)) return false;
+            error = string.Empty;
+            return true;
+        }
+
+        public static bool IsRecruitmentBattle(int oneBasedBattle) =>
+            oneBasedBattle == 4 || oneBasedBattle == 8 || oneBasedBattle == 16;
+
+        public static int ExpectedPartySize(int completedBattles)
+        {
+            return 1 + (completedBattles >= 4 ? 1 : 0) + (completedBattles >= 8 ? 1 : 0) +
+                (completedBattles >= 16 ? 1 : 0);
+        }
+
+        private bool ValidateRecruitment(RunMapNode current, out string error)
+        {
+            int completed = completedNodeIds.Count;
+            bool pendingRecruit = false;
+            if (rewards != null)
+            {
+                RunMapNode rewardNode = map.GetNode(rewards.nodeId);
+                if (rewardNode == null || rewards.recruitRequired != IsRecruitmentBattle(rewardNode.layer + 1))
+                    return Fail("招募奖励与第 4、8、16 战里程碑不符。", out error);
+                pendingRecruit = rewards.recruitRequired && !rewards.IsRecruitmentComplete;
+                if (pendingRecruit && (stage != RunStage.Rewards || completed != rewardNode.layer + 1))
+                    return Fail("待招募角色必须停留在刚获胜的奖励阶段。", out error);
+                if (rewards.recruitResolved)
+                {
+                    bool found = false;
+                    foreach (RunAllySnapshot ally in party.allies)
+                        if (ally.definitionId == rewards.chosenRecruitId) found = true;
+                    if (!found) return Fail("已领取的招募角色不在队伍中。", out error);
+                }
+            }
+            if (current != null && completed == current.layer + 1 && IsRecruitmentBattle(completed) &&
+                (rewards == null || rewards.nodeId != current.id || !rewards.recruitRequired))
+                return Fail("招募里程碑缺少本战的招募记录。", out error);
+
+            int expectedCount = ExpectedPartySize(completed) - (pendingRecruit ? 1 : 0);
+            if (party.allies.Count != expectedCount)
+                return Fail("队伍人数与已完成招募里程碑不符。", out error);
+            if (stage != RunStage.Battle && stage != RunStage.Lost)
+                foreach (RunAllySnapshot ally in party.allies)
+                    if (ally.health <= 0) return Fail("战斗外必须先让倒下的角色以 1 点生命归队。", out error);
+
+            if (battleCheckpoint != null && current != null)
+            {
+                int checkpointCount = ExpectedPartySize(current.layer);
+                if (battleCheckpoint.allies.Count != checkpointCount)
+                    return Fail("战前队伍人数与该战开始前的招募进度不符。", out error);
+                var checkpointIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (RunAllySnapshot before in battleCheckpoint.allies)
+                {
+                    checkpointIds.Add(before.instanceId);
+                    bool found = false;
+                    foreach (RunAllySnapshot after in party.allies)
+                        if (before.instanceId == after.instanceId && before.definitionId == after.definitionId) found = true;
+                    if (!found) return Fail("原有队员不能在战斗或奖励阶段被删除、替换。", out error);
+                }
+                // Exactly one new instance may appear when this battle's recruit was claimed.
+                int allowedNewMembers = current.layer + 1 == completed && IsRecruitmentBattle(completed) &&
+                    rewards != null && rewards.recruitResolved ? 1 : 0;
+                int newMembers = 0;
+                foreach (RunAllySnapshot ally in party.allies)
+                    if (!checkpointIds.Contains(ally.instanceId))
+                    {
+                        newMembers++;
+                        if (rewards == null || ally.definitionId != rewards.chosenRecruitId)
+                            return Fail("新队员与已领取的招募候选不符。", out error);
+                    }
+                if (newMembers != allowedNewMembers)
+                    return Fail("只有领取本战招募角色时才能增加一个新实例。", out error);
+            }
             error = string.Empty;
             return true;
         }

@@ -3,19 +3,27 @@ using UnityEngine;
 
 namespace CardCards.Battle
 {
+    public enum EquipmentRarity { Common, Uncommon, Rare, Epic, Legendary }
+
     // Authored data is shared. Each equipped or stored copy has its own EquipmentInstance.
     [CreateAssetMenu(fileName = "Equipment", menuName = "Card Cards/Equipment Definition")]
     public sealed class EquipmentDefinition : ScriptableObject
     {
         public string contentId;
         public string displayName = "新装备";
+        public Sprite icon;
+        public EquipmentRarity rarity;
         public EquipmentSlotKind kind;
-        [Min(1)] public int width = 1;
-        [Min(1)] public int height = 1;
-        public bool canRotate = true;
+        // Retained for older assets; every runtime item occupies exactly one cell.
+        [HideInInspector] public int width = 1;
+        [HideInInspector] public int height = 1;
+        [HideInInspector] public bool canRotate;
         [TextArea] public string description;
         public EquipmentEndDefinition top = new EquipmentEndDefinition();
         public EquipmentEndDefinition bottom = new EquipmentEndDefinition();
+
+        public string RarityName => EquipmentRarityStyle.Name(rarity);
+        public Color RarityColor => EquipmentRarityStyle.Color(rarity);
 
         public bool TryValidate(out string error)
         {
@@ -24,9 +32,9 @@ namespace CardCards.Battle
                 error = "装备名称不能为空。";
                 return false;
             }
-            if (width < 1 || height < 1 || !Enum.IsDefined(typeof(EquipmentSlotKind), kind))
+            if (!Enum.IsDefined(typeof(EquipmentSlotKind), kind) || !Enum.IsDefined(typeof(EquipmentRarity), rarity))
             {
-                error = $"{displayName} 的尺寸或部位无效。";
+                error = $"{displayName} 的装备部位或稀有度无效。";
                 return false;
             }
             if (top == null || bottom == null)
@@ -40,6 +48,33 @@ namespace CardCards.Battle
         }
     }
 
+    public static class EquipmentRarityStyle
+    {
+        public static string Name(EquipmentRarity rarity)
+        {
+            switch (rarity)
+            {
+                case EquipmentRarity.Uncommon: return "精良";
+                case EquipmentRarity.Rare: return "稀有";
+                case EquipmentRarity.Epic: return "史诗";
+                case EquipmentRarity.Legendary: return "传说";
+                default: return "普通";
+            }
+        }
+
+        public static Color Color(EquipmentRarity rarity)
+        {
+            switch (rarity)
+            {
+                case EquipmentRarity.Uncommon: return new Color32(98, 201, 107, 255);
+                case EquipmentRarity.Rare: return new Color32(80, 158, 232, 255);
+                case EquipmentRarity.Epic: return new Color32(185, 120, 232, 255);
+                case EquipmentRarity.Legendary: return new Color32(245, 172, 72, 255);
+                default: return new Color32(216, 216, 216, 255);
+            }
+        }
+    }
+
     [Serializable]
     public sealed class EquipmentEndDefinition
     {
@@ -50,15 +85,15 @@ namespace CardCards.Battle
         public EffectDefinition[] rotation = Array.Empty<EffectDefinition>();
     }
 
-    // Grid rotation affects footprint only. BattleUnitState chooses the effective end
-    // from the character's 180-degree orientation, independently of this rotation.
+    // Character orientation chooses the effective end. Inventory items always use one cell;
+    // legacy saved rotation never changes their footprint or combat effects.
     public sealed class EquipmentInstance
     {
         public string Id { get; }
         public EquipmentDefinition Definition { get; }
-        public bool Rotated { get; private set; }
-        public int Width => Rotated ? Definition.height : Definition.width;
-        public int Height => Rotated ? Definition.width : Definition.height;
+        public bool Rotated => false;
+        public int Width => 1;
+        public int Height => 1;
         public InventoryGridState Grid { get; private set; }
         public int X { get; private set; } = -1;
         public int Y { get; private set; } = -1;
@@ -75,7 +110,6 @@ namespace CardCards.Battle
             Grid = grid;
             X = x;
             Y = y;
-            Rotated = rotated;
         }
     }
 }

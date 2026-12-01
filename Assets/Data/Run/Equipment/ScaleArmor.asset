@@ -14,10 +14,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   contentId: equipment_scalearmor
   displayName: "\u94C1\u9CDE\u7532"
+  icon: {fileID: 21300000, guid: 27b16f1f9507bfd468e4cd69f724c68d, type: 3}
+  rarity: 0
   kind: 1
-  width: 2
+  width: 1
   height: 1
-  canRotate: 1
+  canRotate: 0
   description: "\u94C1\u9CDE\u4EA4\u53E0\uFF0C\u63D0\u4F9B\u66F4\u575A\u5B9E\u7684\u9632\u62A4\u3002"
   top:
     attack: 0

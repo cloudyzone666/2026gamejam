@@ -42,22 +42,12 @@ namespace CardCards.Battle
             for (int i = 0; i < enemies.Length; i++)
             {
                 EnemyDefinition enemy = enemies[i];
-                if (enemy == null || string.IsNullOrWhiteSpace(enemy.name) ||
-                    enemy.maxHealth < 1 || enemy.maxArmor < 0 || enemy.attackRange < 1 ||
-                    enemy.intentDamage == null || enemy.intentDamage.Length == 0)
+                if (enemy == null)
                 {
                     error = $"敌方第 {i + 1} 名角色的基础值或意图序列无效。";
                     return false;
                 }
-
-                for (int j = 0; j < enemy.intentDamage.Length; j++)
-                {
-                    if (enemy.intentDamage[j] < 0)
-                    {
-                        error = $"敌方第 {i + 1} 名角色的意图伤害不能为负数。";
-                        return false;
-                    }
-                }
+                if (!enemy.TryValidate(out error)) return false;
             }
 
             return AreValidEquipment(backpackEquipment, out error);
@@ -213,7 +203,48 @@ namespace CardCards.Battle
         [Min(0)] public int maxArmor = 2;
         [Min(1)] public int attackRange = 4;
         public int[] intentDamage = { 6, 6, 9 };
+        public bool usePressureBehavior;
+        [Min(1)] public int pressure = 1;
+        public EnemyBehaviorPreference behaviorPreference = EnemyBehaviorPreference.Balanced;
+        public int intentSeed = 1;
+
+        public bool TryValidate(out string error)
+        {
+            if (string.IsNullOrWhiteSpace(name) || maxHealth < 1 || maxArmor < 0 || attackRange < 1)
+            {
+                error = "敌方角色的姓名、生命、护盾或射程无效。";
+                return false;
+            }
+            if (usePressureBehavior)
+            {
+                if (pressure < 1 || pressure > int.MaxValue / 3 ||
+                    !Enum.IsDefined(typeof(EnemyBehaviorPreference), behaviorPreference))
+                {
+                    error = "敌方角色的压力值或行为偏好无效。";
+                    return false;
+                }
+            }
+            else
+            {
+                if (intentDamage == null || intentDamage.Length == 0)
+                {
+                    error = "敌方角色缺少攻击意图序列。";
+                    return false;
+                }
+                foreach (int value in intentDamage)
+                    if (value < 0)
+                    {
+                        error = "敌方角色的意图伤害不能为负数。";
+                        return false;
+                    }
+            }
+            error = string.Empty;
+            return true;
+        }
     }
+
+    public enum EnemyBehaviorPreference { Attack, Defense, Balanced }
+    public enum EnemyIntentKind { Attack, Defend }
 
     public enum EquipmentSlotKind { Handheld, Worn, Accessory }
 

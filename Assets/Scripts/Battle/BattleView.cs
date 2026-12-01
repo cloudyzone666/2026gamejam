@@ -226,8 +226,6 @@ namespace CardCards.Battle
                 if (activeEquipmentDrag != null) activeEquipmentDrag.CancelDrag();
                 if (controller.Phase == BattlePhase.SelectingTarget) controller.CancelSelection();
             }
-            if (SelectedEquipment != null && Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
-                SelectedEquipment.Rotate();
             if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment)
             {
                 Vector2 position = Mouse.current.position.ReadValue();

@@ -141,21 +141,22 @@ namespace CardCards.Validation
                 Canvas.ForceUpdateCanvases();
 
                 EquipmentItemView markView = FindItem(view, warMark);
+                yield return Click(mouse, Center((RectTransform)markView.transform), MouseButton.Left);
                 yield return Click(mouse, Center((RectTransform)markView.transform), MouseButton.Right);
-                Require(warMark.Rotated && warMark.Width == 1 && warMark.Height == 2,
-                    "Right-click did not turn the 2x1 war mark to 1x2.");
+                Require(!warMark.Rotated && warMark.Width == 1 && warMark.Height == 1,
+                    "Right-click changed the fixed single-cell equipment footprint.");
                 Require(view.InfoPanel.HasItemTooltip,
-                    "Right-click war mark inspection did not open a floating item tooltip.");
+                    "Right-click unexpectedly closed the item details opened by left-click.");
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.R));
                 yield return null;
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Require(!warMark.Rotated && warMark.Width == 2 && warMark.Height == 1,
-                    "R with item details open did not restore the war mark to 2x1.");
+                Require(!warMark.Rotated && warMark.Width == 1 && warMark.Height == 1,
+                    "R with item details open changed the fixed single-cell equipment footprint.");
                 Require(ReferenceEquals(warMark.Grid, markOrigin.Grid) && warMark.X == markOrigin.X && warMark.Y == markOrigin.Y,
                     "Right-click / R unexpectedly moved the war mark anchor.");
-                checks.Add("Real right-click and R turn a selected backpack item while its floating details remain available");
+                checks.Add("Real right-click and R leave single-cell equipment unchanged while left-click item details remain available");
 
                 controller.SelectAlly(actor);
                 view.InfoPanel.InspectUnit(actor);

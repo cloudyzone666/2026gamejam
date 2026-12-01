@@ -11,6 +11,7 @@ namespace CardCards.Run
         public int column;
         public bool isBoss;
         public List<string> nextIds = new List<string>();
+        public List<RunEnemySpawnSnapshot> enemySpawns = new List<RunEnemySpawnSnapshot>();
 
         public string Id => id;
         public int Layer => layer;
@@ -27,8 +28,15 @@ namespace CardCards.Run
         public int seed;
         public int width;
         public int battleCount;
+        // Zero retains the original one-map format used by the small service fixtures.
+        public int stageLength;
         public List<RunMapNode> nodes = new List<RunMapNode>();
         public IReadOnlyList<RunMapNode> Nodes => nodes;
+        public int BattlesPerStage => stageLength == 0 ? battleCount : stageLength;
+        public int StageCount => BattlesPerStage > 0 ? battleCount / BattlesPerStage : 0;
+        public bool UsesPressureEncounters => battleCount == 24 && stageLength == 8;
+
+        public bool IsFinalNode(RunMapNode node) => node != null && node.isBoss && node.layer == battleCount - 1;
 
         public RunMapNode GetNode(string id)
         {
@@ -61,6 +69,7 @@ namespace CardCards.Run
         public bool TryValidate(out string error)
         {
             if (width < 1 || width > 8 || battleCount < 2 || battleCount > 100 ||
+                stageLength < 0 || (stageLength != 0 && (stageLength < 2 || battleCount % stageLength != 0)) ||
                 nodes == null || nodes.Count == 0 || nodes.Count > width * battleCount)
                 return Fail("地图尺寸或节点数量无效。", out error);
             var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -75,13 +84,16 @@ namespace CardCards.Run
                 if (node.isBoss)
                 {
                     bossCount++;
-                    if (node.layer != battleCount - 1 || node.nextIds.Count != 0)
-                        return Fail("Boss 必须是最终层的终点。", out error);
+                    if ((node.layer + 1) % BattlesPerStage != 0)
+                        return Fail("Boss 必须位于每张地图的最后一层。", out error);
                 }
-                else if (node.layer == battleCount - 1 || node.nextIds.Count == 0)
-                    return Fail("普通节点必须有通向下一层的路线。", out error);
+                else if ((node.layer + 1) % BattlesPerStage == 0)
+                    return Fail("每张地图的最后一层只能是 Boss。", out error);
+                if ((node.layer == battleCount - 1) != (node.nextIds.Count == 0))
+                    return Fail("只有最终层可以没有后续路线。", out error);
+                if (UsesPressureEncounters && !RunEncounterGenerator.TryValidateSpawns(node, out error)) return false;
             }
-            if (bossCount != 1) return Fail("地图必须恰有一个章末 Boss。", out error);
+            if (bossCount != StageCount) return Fail("每张地图必须恰有一个 Boss。", out error);
 
             var reachable = new HashSet<string>(StringComparer.Ordinal);
             for (int layer = 0; layer < battleCount; layer++)
@@ -105,8 +117,8 @@ namespace CardCards.Run
                 }
                 if (!hasLayer) return Fail("地图不能缺少战斗层。", out error);
             }
-            // Every nonterminal node has a next-layer link and the sole terminal
-            // layer is the Boss, so every reachable path has exactly battleCount fights.
+            // Intermediate Bosses connect to the next map's opening layer. Every
+            // route still passes through exactly one node per global battle layer.
             error = string.Empty;
             return true;
         }

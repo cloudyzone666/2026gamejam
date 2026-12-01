@@ -59,24 +59,8 @@ namespace CardCards.Battle
                 error = $"{definition.displayName} 不能放进{Name}，装备部位不匹配。";
                 return false;
             }
-            if (rotated && !definition.canRotate)
-            {
-                error = $"{definition.displayName} 不可转向。";
-                return false;
-            }
-
-            if (definition.width < 1 || definition.height < 1)
-            {
-                error = $"{definition.displayName} 的背包尺寸无效。";
-                return false;
-            }
-            // A character's equipment area is one slot. The authored footprint is
-            // used only in the backpack; its rotation is preserved when equipped.
-            int itemWidth = IsEquipmentSlot ? 1 : rotated ? definition.height : definition.width;
-            int itemHeight = IsEquipmentSlot ? 1 : rotated ? definition.width : definition.height;
-            // Subtraction avoids integer overflow for invalid authored sizes/positions.
-            if (itemWidth < 1 || itemHeight < 1 || x < 0 || y < 0 || x >= Width || y >= Height ||
-                itemWidth > Width - x || itemHeight > Height - y)
+            // Legacy dimensions and rotation are ignored in both backpack and equipment slots.
+            if (x < 0 || y < 0 || x >= Width || y >= Height)
             {
                 error = $"{definition.displayName} 超出{Name}的边界。";
                 return false;
@@ -91,8 +75,7 @@ namespace CardCards.Battle
                     error = $"{Name}只能穿戴一件装备，请先卸下当前装备。";
                     return false;
                 }
-                if (x < occupied.X + occupied.Item.Width && x + itemWidth > occupied.X &&
-                    y < occupied.Y + occupied.Item.Height && y + itemHeight > occupied.Y)
+                if (x == occupied.X && y == occupied.Y)
                 {
                     error = $"{Name}的目标位置已有装备。";
                     return false;

@@ -170,34 +170,42 @@ namespace CardCards.Battle
         private string DescribeEnemy(BattleUnitState enemy)
         {
             string distance = inspectedAlly == null ? "" : $"\n距 {inspectedAlly.Name}：{view.Controller.GetDistance(inspectedAlly, enemy)}";
-            return $"生命 {enemy.CurrentHealth}/{enemy.MaxHealth}    护盾 {enemy.CurrentArmor}/{enemy.MaxArmor}\n"
+            string shield = enemy.UsesPressureBehavior ? $"{enemy.CurrentArmor}（下次敌方回合开始清除）"
+                : $"{enemy.CurrentArmor}/{enemy.MaxArmor}";
+            string stats = enemy.UsesPressureBehavior ? $"攻击 {enemy.Attack}    防御 {enemy.Defense}\n" : string.Empty;
+            return $"生命 {enemy.CurrentHealth}/{enemy.MaxHealth}    护盾 {shield}\n"
+                + stats
                 + $"位次 {view.Controller.GetLivingOrder(enemy)}    射程 {enemy.AttackRange}\n"
-                + $"下一步：攻击 {enemy.NextIntentDamage}" + distance;
+                + $"下一步：{enemy.NextIntentDescription}" + distance;
         }
 
         private static string DescribeItem(EquipmentInstance instance)
         {
             EquipmentDefinition item = instance.Definition;
             var text = new StringBuilder();
+            text.AppendLine($"稀有度：{item.RarityName}");
             BattleUnitState owner = instance.Grid == null ? null : instance.Grid.Owner;
             text.AppendLine(owner == null ? "背包中，未生效" : $"{owner.Name} · {(owner.IsRotated ? "下端" : "上端")}生效");
             AppendEnd(text, "上端", item.top);
             AppendEnd(text, "下端", item.bottom);
             if (!string.IsNullOrEmpty(item.description)) text.AppendLine(item.description);
-            text.Append("双击穿脱 · 拖动换装");
-            if (item.canRotate) text.Append(" · 右键 / R 转向");
+            text.Append("占一格 · 双击穿脱 · 拖动换装");
             return text.ToString();
         }
 
         private static void AppendEnd(StringBuilder text, string label, EquipmentEndDefinition end)
         {
+            if (end == null) return;
             var stats = new StringBuilder();
             AppendStat(stats, "攻击", end.attack);
             AppendStat(stats, "生命", end.health);
             AppendStat(stats, "护盾", end.armor);
-            if (stats.Length > 0) text.AppendLine($"{label}：{stats}");
-            text.AppendLine($"静置：{DescribeEffects(end.standby)}");
-            text.AppendLine($"旋转：{DescribeEffects(end.rotation)}");
+            string standby = DescribeEffects(end.standby);
+            string rotation = DescribeEffects(end.rotation);
+            if (stats.Length == 0 && standby.Length == 0 && rotation.Length == 0) return;
+            text.AppendLine(stats.Length > 0 ? $"{label}：{stats}" : label);
+            if (standby.Length > 0) text.AppendLine($"静置：{standby}");
+            if (rotation.Length > 0) text.AppendLine($"旋转：{rotation}");
         }
 
         private static void AppendStat(StringBuilder text, string label, int value)
@@ -209,11 +217,11 @@ namespace CardCards.Battle
 
         private static string DescribeEffects(EffectDefinition[] effects)
         {
-            if (effects == null || effects.Length == 0) return "无";
+            if (effects == null || effects.Length == 0) return string.Empty;
             var text = new StringBuilder();
             foreach (EffectDefinition effect in effects)
             {
-                if (effect == null) continue;
+                if (effect == null || (effect.amount == 0 && Mathf.Approximately(effect.scaling, 0f))) continue;
                 if (text.Length > 0) text.Append("；");
                 string verb = effect.kind == EffectKind.Damage ? "伤" : effect.kind == EffectKind.Heal ? "疗" : "盾";
                 string formula = Mathf.Approximately(effect.scaling, 0f) ? Mathf.Max(0, effect.amount).ToString()
@@ -221,7 +229,7 @@ namespace CardCards.Battle
                 if (!Mathf.Approximately(effect.scaling, 0f) && effect.amount != 0) formula += Signed(effect.amount);
                 text.Append($"{TargetName(effect.target)}{verb} {formula}");
             }
-            return text.Length > 0 ? text.ToString() : "无";
+            return text.ToString();
         }
 
         private static string TargetName(EffectTarget target)

@@ -545,7 +545,7 @@ namespace CardCards.Validation
             Require(actor.MaxHealth == 120 && actor.CurrentHealth == 120 && actor.MaxArmor == 30 && actor.CurrentArmor == 30,
                 "Starting equipment must be installed before current health/armor are filled.");
             Require(!controller.TryMoveEquipment(item, hand, worn, 0, 0, false, out _) &&
-                !controller.TryMoveEquipment(item, hand, bag, 4, 0, false, out _) &&
+                !controller.TryMoveEquipment(item, hand, bag, 5, 0, false, out _) &&
                 !controller.TryMoveEquipment(item, hand, bag, 0, 0, false, out _) &&
                 !controller.TryMoveEquipment(spareItem, bag, hand, 0, 0, false, out _) &&
                 !controller.TryAutoMoveEquipment(spareItem, bag, actor, out _),
@@ -556,23 +556,26 @@ namespace CardCards.Validation
             Require(!bag.TryAdd(item, 2, 0, false, out _), "The same item was added to two grids.");
             var foreign = new InventoryGridState(5, 3, "foreign");
             Require(!controller.TryMoveEquipment(item, hand, foreign, 0, 0, false, out _), "Controller accepted a foreign grid.");
-            Require(bag.TryFindSpace(item, false, out int x, out int y) && x == 2 && y == 0,
-                "First-fit must find the first empty footprint in row-major order.");
+            Require(bag.TryFindSpace(item, false, out int x, out int y) && x == 1 && y == 0,
+                "First-fit must find the first empty single cell in row-major order.");
             Require(controller.TryMoveEquipment(item, hand, bag, x, y, false, out _) && item.Id == id &&
                 actor.MaxHealth == 100 && actor.CurrentHealth == 100 && actor.MaxArmor == 20 && actor.CurrentArmor == 20,
                 "Unequipping must preserve item identity and clamp current health/armor.");
-            Require(controller.TryRotateEquipment(item, bag, out _) && item.Rotated && item.Width == 1 && item.Height == 2,
-                "Backpack rotation must change footprint only after successful commit.");
-            Require(controller.TryAutoMoveEquipment(item, bag, actor, out _) && item.Rotated && item.Grid == hand &&
-                item.Width == 1 && item.Height == 2 && hand.Placements.Count == 1 &&
+            Require(!controller.TryRotateEquipment(item, bag, out _) && !item.Rotated && item.Width == 1 && item.Height == 1,
+                "Equipment rotation must be unavailable even for a legacy rotatable 2x1 definition.");
+            Require(controller.TryMoveEquipment(item, bag, bag, 4, 2, true, out _) &&
+                item.X == 4 && item.Y == 2 && !item.Rotated && item.Width == 1 && item.Height == 1,
+                "The last backpack cell must accept a legacy large/rotated item as one canonical cell.");
+            Require(controller.TryAutoMoveEquipment(item, bag, actor, out _) && !item.Rotated && item.Grid == hand &&
+                item.Width == 1 && item.Height == 1 && hand.Placements.Count == 1 &&
                 actor.MaxHealth == 120 && actor.CurrentHealth == 100 && actor.MaxArmor == 30 && actor.CurrentArmor == 20,
-                "A 2x1 backpack item must fit one equipment slot without losing its rotation or refilling stats.");
+                "A legacy large item must equip in one slot without refilling stats.");
             Require(controller.TryMoveEquipment(item, hand, recipient.EquipmentGrids[0], 0, 0, true, out _) &&
                 actor.MaxHealth == 100 && recipient.MaxHealth == 120 && recipient.CurrentHealth == 100 && item.Id == id,
                 "Cross-character moves must recalculate both owners without duplicating or refilling the item.");
             Require(controller.TryAutoMoveEquipment(item, recipient.EquipmentGrids[0], recipient, out _) && item.Grid == bag &&
-                item.Rotated && item.Width == 1 && item.Height == 2 && item.Id == id,
-                "Unequipping must restore the real backpack footprint and preserve identity and orientation.");
+                !item.Rotated && item.Width == 1 && item.Height == 1 && item.Id == id,
+                "Unequipping must retain one cell and preserve identity, independent of legacy rotation.");
             controller.StartBattle();
             Require(!controller.TryAutoMoveEquipment(item, bag, actor, out _) && item.Grid == bag,
                 "Ordinary combat must reject equipment edits.");
@@ -580,9 +583,9 @@ namespace CardCards.Validation
             Require(controller.BeginAction(BattleActionKind.Reorganize) &&
                 controller.TryAutoMoveEquipment(item, bag, actor, out _), "Reorganization must authorize equipment edits.");
             controller.ExitReorganization();
-            checks.Add("5x3 backpack and three single equipment slots: occupied/type/bounds/collision rejection is atomic; 2x1 items preserve identity and rotation through equip/unequip, with stat clamps and no refill");
+            checks.Add("5x3 backpack and typed equipment slots use one cell per item; legacy size/rotation is ignored, the last cell is usable, and equip/unequip preserves identity with stat clamps and no refill");
 
-            EquipmentDefinition filler = MakeEquipment(temporary, "Backpack filler", EquipmentSlotKind.Accessory, 1, 1);
+            EquipmentDefinition filler = MakeEquipment(temporary, "Backpack filler", EquipmentSlotKind.Accessory, 4, 3);
             BattleDefinition fullBag = MakeBattle(temporary, 1, 1);
             fullBag.allies[0].startingEquipment = new[] { sword };
             fullBag.backpackEquipment = new EquipmentDefinition[15];
@@ -593,12 +596,12 @@ namespace CardCards.Validation
             bag = controller.Backpack;
             Require(bag.Placements.Count == 15 && !controller.TryAutoMoveEquipment(item, hand, controller.Allies[0], out _) &&
                 item.Grid == hand && hand.Placements.Count == 1 && bag.Placements.Count == 15,
-                "A full backpack must reject unequip without detaching or losing the equipped item.");
+                "Fifteen legacy large items must fit; a full backpack must reject the sixteenth without losing equipment.");
             filler.canRotate = false;
             EquipmentInstance fixedItem = bag.Placements[0].Item;
             Require(!controller.TryRotateEquipment(fixedItem, bag, out _) && !fixedItem.Rotated && fixedItem.Grid == bag,
-                "A nonrotatable item must reject rotation without changing its placement.");
-            checks.Add("Full backpack refuses unequip without losing items; nonrotatable equipment retains its original placement");
+                "Every item must reject rotation without changing its placement.");
+            checks.Add("Exactly fifteen items fit the shared backpack regardless of legacy dimensions; a sixteenth is rejected atomically and rotation remains unavailable");
 
             BattleDefinition deadOwner = MakeBattle(temporary, 2, 1);
             deadOwner.allies[0].startingEquipment = new[] { sword };

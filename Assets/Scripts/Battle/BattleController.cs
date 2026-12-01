@@ -224,6 +224,22 @@ namespace CardCards.Battle
 
         public void NewRun() => InitializeBattle();
 
+        // Recruitment appends one fresh instance; existing members and inventory are retained.
+        public bool TryRecruit(AllyDefinition recruit, out string error)
+        {
+            if (!battleInitialized || Phase != BattlePhase.Victory || !externalEquipmentPermission || allies.Count >= 4)
+                return Refuse("只能在战后招募，且队伍最多四人。", out error);
+            if (recruit == null) return Refuse("招募角色配置不存在。", out error);
+            BattleUnitState member;
+            try { member = new BattleUnitState(recruit); }
+            catch (ArgumentException exception) { return Refuse(exception.Message, out error); }
+            allies.Add(member);
+            error = string.Empty;
+            PartyChanged?.Invoke();
+            RefreshView();
+            return true;
+        }
+
         public void SetExternalEquipmentPermission(bool allowed)
         {
             externalEquipmentPermission = allowed;
@@ -333,11 +349,8 @@ namespace CardCards.Battle
                 return Refuse("敌方编成必须为 1–4 名。", out error);
             foreach (EnemyDefinition enemy in encounter)
             {
-                if (enemy == null || string.IsNullOrWhiteSpace(enemy.name) || enemy.maxHealth < 1 || enemy.maxArmor < 0 ||
-                    enemy.attackRange < 1 || enemy.intentDamage == null || enemy.intentDamage.Length == 0)
-                    return Refuse("敌方基础值或意图无效。", out error);
-                foreach (int value in enemy.intentDamage)
-                    if (value < 0) return Refuse("敌方意图伤害不能为负。", out error);
+                if (enemy == null) return Refuse("敌方配置缺失。", out error);
+                if (!enemy.TryValidate(out error)) return false;
                 result.Add(new BattleUnitState(enemy));
             }
             error = string.Empty;
@@ -399,6 +412,9 @@ namespace CardCards.Battle
         {
             // Always yield once so StartCoroutine has assigned its handle before completion is possible.
             yield return null;
+            // A shield survives the player's attack window and expires before this side acts again.
+            if (enemyCursor == 0)
+                foreach (BattleUnitState enemy in enemies) enemy.ClearTemporaryEnemyArmor();
             while (Phase == BattlePhase.EnemyTurn && enemyCursor < enemies.Count)
             {
                 BattleUnitState enemy = enemies[enemyCursor];
@@ -409,7 +425,7 @@ namespace CardCards.Battle
                 }
 
                 ActiveEnemy = enemy;
-                LastMessage = $"{enemy.Name} 准备攻击 {enemy.NextIntentDamage}。";
+                LastMessage = $"{enemy.Name} 准备{enemy.NextIntentDescription}。";
                 RefreshView();
                 yield return WaitForEnemyAction();
 
@@ -422,13 +438,16 @@ namespace CardCards.Battle
                     yield break;
                 }
 
-                int damage = enemy.NextIntentDamage;
+                int amount = enemy.NextIntentAmount;
+                bool defending = enemy.NextIntentKind == EnemyIntentKind.Defend;
                 // Advance the cursor at the commit point so disabling cannot repeat a resolved hit.
                 enemyCursor++;
                 bool reached = CanReach(enemy, target);
-                if (reached) target.ApplyDamage(damage);
+                if (defending) enemy.GainArmor(amount);
+                else if (reached) target.ApplyDamage(amount);
                 enemy.AdvanceIntent();
-                Log(reached ? $"{enemy.Name} 对前排 {target.Name} 造成 {damage} 点伤害。" +
+                Log(defending ? $"{enemy.Name} 防御，获得 {amount} 点护盾。"
+                    : reached ? $"{enemy.Name} 对前排 {target.Name} 造成 {amount} 点伤害。" +
                     (!target.IsAlive ? " 目标已倒下。" : string.Empty) : $"{enemy.Name} 射程内没有目标，跳过行动。");
                 bool finished = TryFinishBattle();
                 RefreshView();
@@ -548,9 +567,8 @@ namespace CardCards.Battle
         public bool TryRotateEquipment(EquipmentInstance item, InventoryGridState grid, out string error)
         {
             if (!AuthorizeEquipmentGrid(grid, out error)) return OperationFailed(error, out error);
-            InventoryPlacement placement = grid.Find(item);
-            if (placement == null) return OperationFailed("来源网格中没有这件装备。", out error);
-            return TryMoveEquipment(item, grid, grid, placement.X, placement.Y, !item.Rotated, out error);
+            if (grid.Find(item) == null) return OperationFailed("来源网格中没有这件装备。", out error);
+            return OperationFailed("装备固定占一格，无需转向。", out error);
         }
 
         public bool TryAutoMoveEquipment(EquipmentInstance item, InventoryGridState source,
@@ -575,7 +593,7 @@ namespace CardCards.Battle
             {
                 return TryMoveEquipment(item, source, Backpack, x, y, rotated, out error);
             }
-            return OperationFailed("目标区域没有足够的连续空格。", out error);
+            return OperationFailed("目标区域没有空格。", out error);
         }
 
         private bool AuthorizeEquipmentGrid(InventoryGridState grid, out string reason)
@@ -602,14 +620,8 @@ namespace CardCards.Battle
         private static bool TryFindDestination(EquipmentInstance item, InventoryGridState destination,
             out int x, out int y, out bool rotated)
         {
-            rotated = item.Rotated;
-            if (destination.TryFindSpace(item, rotated, out x, out y)) return true;
-            if (item.Definition.canRotate)
-            {
-                rotated = !rotated;
-                if (destination.TryFindSpace(item, rotated, out x, out y)) return true;
-            }
-            return false;
+            rotated = false;
+            return destination.TryFindSpace(item, false, out x, out y);
         }
 
         private bool HasLegalPlanTargets(BattleActionPlan plan, out string reason)

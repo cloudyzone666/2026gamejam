@@ -81,9 +81,9 @@ namespace CardCards.Validation
             report.graphicsDevice = SystemInfo.graphicsDeviceType.ToString();
             report.screenWidth = Screen.width;
             report.screenHeight = Screen.height;
-            report.warnings.Add("Combat fixtures reduce enemy health and force selected casualties; this verifies flow and persistence, not encounter balance or 30–40 minute pacing.");
+            report.warnings.Add("Combat fixtures reduce enemy health, refill an ally for AI checks and force selected casualties; this verifies flow and persistence, not encounter balance or 30–40 minute pacing.");
             RunServiceChecks.RunAll();
-            report.checks.Add("RunServiceChecks: seeded maps, eight-fight routes, weighted distinct rewards, checksum/backup saves and battle checkpoints");
+            report.checks.Add("RunServiceChecks: 512 seeded 24-fight maps, pressure budgets, weighted AI intents, forced recruitment, distinct rewards, checksum/backup saves and checkpoints");
             SkillRuleChecks.Run(report.checks);
 
             float timeout = Time.realtimeSinceStartup + 30f;
@@ -119,7 +119,7 @@ namespace CardCards.Validation
                 "Supplied forest background, image import or non-blocking bottom layer is incorrect.");
             Require(background.rectTransform.anchorMin == Vector2.zero && background.rectTransform.anchorMax == Vector2.one,
                 "Background is not anchored to the full Canvas.");
-            foreach (string field in new[] { "mapPanel", "rewardPanel", "endingPanel", "detailsPanel" })
+            foreach (string field in new[] { "mapPanel", "rewardPanel", "recruitPanel", "endingPanel", "detailsPanel" })
             {
                 GameObject panel = ReadField<GameObject>(run.View, field);
                 Require(panel != null && panel.transform.IsChildOf(canvas.transform), "Unbound run panel: " + field);
@@ -130,165 +130,193 @@ namespace CardCards.Validation
             SetField(battle, "enemyActionDelay", 0.01f);
             try
             {
-                yield return VerifyBattleActionUi(run, report);
-                // UI regression fixtures are independent; the main persistence suite starts from a fresh party.
+                yield return VerifySingleCellEquipment(run, report, reportPath);
                 run.StartNewRun(141);
                 int seed = FindUsableFirstRewardSeed(run);
                 run.StartNewRun(seed);
-                Require(run.Progress.stage == RunStage.Map && run.View.MapVisible && !run.View.RewardsVisible,
-                    "New run did not show the route map.");
-                foreach (BattleUnitState ally in battle.Allies)
-                    Require(ally.EquippedSkill == null, "New run must begin with empty skill slots.");
-                Require(battle.Allies.Count >= 2, "Persistence fixture requires at least two authored allies.");
+                Require(run.Progress.stage == RunStage.Map && run.View.MapVisible && battle.Allies.Count == 1 &&
+                    battle.Allies[0].SourceDefinition.contentId == "draft_ally_1" && battle.Allies[0].EquippedSkill == null,
+                    "New run must start with exactly one unnamed swordsman and an empty skill slot.");
+                Require(run.Progress.formatVersion == 2 && run.Progress.map.battleCount == 24 && run.Progress.map.stageLength == 8,
+                    "New run did not use the independent version-2 twenty-four-fight map.");
                 string mapJson = JsonUtility.ToJson(run.Progress.map);
-                yield return Capture(report, reportPath, "Run-01-map");
+                yield return Capture(report, reportPath, "PressureRun-01-map");
                 yield return CaptureBackground(canvas, background, report, reportPath);
-
                 yield return EnterNextViaButton(run, report);
-                Require(run.Progress.stage == RunStage.Preparation && battle.Phase == BattlePhase.Preparation &&
-                    !run.View.MapVisible && battle.CanModifyEquipment, "EnterNode did not enter preparation.");
                 Button viewMap = ReadField<Button>(run.View, "viewMapButton");
                 yield return DispatchButton(viewMap, report, "Preparation: view map");
-                Require(run.View.MapVisible && run.Progress.stage == RunStage.Preparation,
-                    "Preparation map button did not show the route preview.");
-                VerifyButtonRaycast(viewMap, report, "Preparation: view-map remains above the map panel");
+                Require(run.View.MapVisible && run.Progress.stage == RunStage.Preparation, "Preparation route preview did not open.");
                 yield return DispatchButton(ReadField<Button>(run.View, "mapBack"), report, "Preparation: return from map");
-                Require(!run.View.MapVisible && battle.Phase == BattlePhase.Preparation,
-                    "Map return button did not restore the current preparation.");
-                report.checks.Add("UI raycast + button dispatch: reachable map node enters preparation; view-map stays above its panel; map return preserves preparation (no physical mouse injection)");
-                BattleInfoPanelView information = run.BattleView.InfoPanel;
-                BattleUnitState previouslyInspected = information.InspectedAlly;
-                EquipmentInstance tooltipSword = null;
-                foreach (EquipmentInstance item in battle.Allies[2].GetEquippedItems())
-                    if (item.Definition.contentId == "equipment_ironsword") { tooltipSword = item; break; }
-                Require(tooltipSword != null, "Equipment tooltip capture requires the third ally's authored IronSword.");
-                try
-                {
-                    information.InspectUnit(battle.Allies[2]);
-                    information.InspectItem(tooltipSword);
-                    yield return Capture(report, reportPath, "ActionFix-equipment-tooltip");
-                }
-                finally
-                {
-                    information.CloseTooltip();
-                    if (previouslyInspected != null) information.InspectUnit(previouslyInspected);
-                }
-                // A casualty and damaged survivor are deliberate fixture state, captured by the real battle-start event.
+                Require(!run.View.MapVisible && battle.CanModifyEquipment, "Map return did not restore preparation.");
+                VerifyEncounter(run);
+                VerifyWhiteCardBackgrounds(run);
+                report.checks.Add("Real ally/enemy cards use opaque white plain rectangular backgrounds; front/back presentation retains the same background");
                 BattleUnitState survivor = battle.Allies[0];
-                BattleUnitState casualty = battle.Allies[battle.Allies.Count - 1];
-                survivor.ApplyDamage(Mathf.Min(5, Mathf.Max(0, survivor.CurrentHealth + survivor.CurrentArmor - 1)));
-                casualty.ApplyDamage(casualty.CurrentHealth + casualty.CurrentArmor);
+                survivor.ApplyDamage(5);
                 string checkpoint = JsonUtility.ToJson(run.CaptureParty());
                 yield return DispatchButton(ReadField<Button>(run.BattleView, "endTurnButton"), report, "Preparation: start battle");
-                Require(run.Progress.stage == RunStage.Battle && battle.Phase == BattlePhase.PlayerTurn &&
-                    JsonUtility.ToJson(run.Progress.battleCheckpoint) == checkpoint,
-                    "StartBattle did not synchronously capture preparation before combat.");
-                yield return null;
-                yield return Capture(report, reportPath, "Run-02-battle");
-                survivor.ApplyDamage(1);
+                Require(run.Progress.stage == RunStage.Battle && JsonUtility.ToJson(run.Progress.battleCheckpoint) == checkpoint,
+                    "Battle start failed to capture the preparation checkpoint.");
+                yield return VerifyPressureEnemyTurn(run, report);
                 Require(run.Resume() && run.Progress.stage == RunStage.Preparation && battle.Phase == BattlePhase.Preparation &&
                     JsonUtility.ToJson(run.CaptureParty()) == checkpoint && JsonUtility.ToJson(run.Progress.map) == mapJson,
-                    "Resuming an interrupted battle did not restore its exact preparation checkpoint and seeded map.");
-                Require(!battle.Allies[battle.Allies.Count - 1].IsAlive, "Checkpoint load resurrected the casualty.");
-                report.checks.Add("New run empty slots; node→preparation→battle; synchronous checkpoint; interrupted battle resumes exact preparation without resurrection or map reroll");
-
+                    "Interrupted battle resume changed party, enemy generation or map.");
+                report.checks.Add("One-swordsman opening; three eight-fight maps; real map/start buttons and exact interrupted-battle checkpoint restore");
                 battle.StartBattle();
+                yield return Capture(report, reportPath, "PressureRun-02-battle");
                 WinBattle(battle);
                 Require(run.Progress.stage == RunStage.Rewards && run.View.RewardsVisible &&
                     run.Progress.rewards.equipmentOptions.Count == 3 && run.Progress.rewards.skillOptions.Count == 3,
-                    "Actual battle victory did not produce separate equipment/skill three-choice groups.");
-                run.ContinueAfterRewards();
-                Require(run.Progress.stage == RunStage.Rewards, "Incomplete rewards allowed leaving the screen.");
+                    "Victory did not produce independent equipment and skill choices.");
+                VerifyEquipmentRewardTier(run, 1);
                 string rewardJson = JsonUtility.ToJson(run.Progress.rewards);
-                Require(run.Resume() && run.Progress.stage == RunStage.Rewards && battle.Phase == BattlePhase.Victory &&
-                    JsonUtility.ToJson(run.Progress.rewards) == rewardJson,
-                    "Reward resume rerolled options or restored an actionable preparation phase.");
-                battle.StartBattle();
-                Require(run.Progress.stage == RunStage.Rewards && battle.Phase == BattlePhase.Victory,
-                    "Restored rewards incorrectly permit starting another battle.");
+                run.ContinueAfterRewards();
+                Require(run.Progress.stage == RunStage.Rewards && run.Resume() &&
+                    JsonUtility.ToJson(run.Progress.rewards) == rewardJson && battle.Phase == BattlePhase.Victory,
+                    "Unresolved rewards were bypassed or changed by resume.");
                 yield return DispatchButton(viewMap, report, "Rewards: arrange backpack");
-                Require(!run.View.RewardsVisible && battle.CanModifyEquipment && run.Progress.stage == RunStage.Rewards,
-                    "Reward arrange button did not expose the editable backpack.");
+                Require(!run.View.RewardsVisible && battle.CanModifyEquipment, "Reward backpack toggle failed.");
                 battle.StartBattle();
-                Require(run.Progress.stage == RunStage.Rewards && battle.Phase == BattlePhase.Victory &&
-                    !ReadField<Button>(run.BattleView, "endTurnButton").IsInteractable(),
-                    "Hiding rewards incorrectly enabled a new battle.");
+                Require(battle.Phase == BattlePhase.Victory, "Reward backpack view allowed another battle.");
                 yield return DispatchButton(viewMap, report, "Rewards: return from backpack");
-                Require(run.View.RewardsVisible, "Reward arrange toggle could not return to the reward panel.");
-                report.checks.Add("UI raycast + button dispatch: reward arrange/return remains reachable above panels; exposing backpack keeps combat settled and StartBattle rejected");
-                yield return Capture(report, reportPath, "Run-03-rewards");
-
+                yield return VerifyEquipmentRewardIcons(run, report, reportPath);
                 int equipmentIndex = FindEquipmentThatFits(run);
-                Require(equipmentIndex >= 0, "No authored equipment reward fits in the starting backpack.");
-                yield return DispatchButton(ReadField<Button[]>(run.View, "equipmentChoices")[equipmentIndex], report, "Rewards: claim equipment");
-                Require(run.Progress.rewards.equipmentResolved, "Equipment reward button did not consume its group.");
-                int claimedItemCount = battle.Backpack.Placements.Count;
-                Require(!run.ClaimEquipment(equipmentIndex) && !run.Progress.rewards.skillResolved &&
-                    battle.Backpack.Placements.Count == claimedItemCount, "Equipment could be claimed twice or resolved the skill group.");
-                Require(run.Resume() && run.Progress.rewards.equipmentResolved && !run.ClaimEquipment(equipmentIndex) &&
-                    battle.Backpack.Placements.Count == claimedItemCount,
-                    "Partially claimed reward resume duplicated equipment or lost the consumed flag.");
+                Require(equipmentIndex >= 0, "No first equipment reward fits the backpack.");
+                yield return DispatchEquipmentRewardIcon(run, equipmentIndex, report);
+                report.checks.Add("Equipment reward art: all three visible candidates use their definition sprite without stretching or blocking input; clicking the real icon point claims the existing equipment reward once");
+                int itemCount = battle.Backpack.Placements.Count;
+                Require(run.Progress.rewards.equipmentResolved && !run.ClaimEquipment(equipmentIndex) && run.Resume() &&
+                    run.Progress.rewards.equipmentResolved && battle.Backpack.Placements.Count == itemCount,
+                    "Partial reward resume duplicated equipment.");
                 string claimedSkill = null;
                 yield return ClaimUsableSkillViaButtons(run, report, id => claimedSkill = id);
-                Require(!string.IsNullOrEmpty(claimedSkill), "Known usable seeded skill reward could not be equipped.");
+                Require(!string.IsNullOrEmpty(claimedSkill), "Seeded first skill reward has no usable option.");
                 string claimedParty = JsonUtility.ToJson(run.CaptureParty());
-                Require(!run.ClaimSkill(claimedSkill, 0) && JsonUtility.ToJson(run.CaptureParty()) == claimedParty,
-                    "Skill reward could be claimed twice.");
+                Require(!run.ClaimSkill(claimedSkill, 0), "Skill reward could be claimed twice.");
                 run.SkipEquipment(); run.SkipSkill();
-                Require(JsonUtility.ToJson(run.CaptureParty()) == claimedParty, "Repeated skips changed already resolved rewards.");
-                report.checks.Add("Real victory gives independent three-choice groups; incomplete rewards block continuation; resume preserves candidates and partial claims; equipment/skill claims cannot repeat");
+                Require(JsonUtility.ToJson(run.CaptureParty()) == claimedParty, "Repeated reward skips changed the party.");
+                yield return Capture(report, reportPath, "PressureRun-03-rewards");
+                yield return DispatchButton(ReadField<Button>(run.View, "continueButton"), report, "Rewards: continue");
+                report.checks.Add("Real reward/backpack/claim/recipient buttons; independent three-choice groups; partial-claim resume and repeat-claim protection");
 
-                // Explicitly exercise both saved orientation flags while keeping all original equipment and skill identities.
-                survivor = battle.Allies[0];
-                survivor.RestorePersistentState(survivor.CurrentHealth, survivor.CurrentArmor, true, true, survivor.EquippedSkill);
-                string crossing = JsonUtility.ToJson(run.CaptureParty());
-                yield return DispatchButton(ReadField<Button>(run.View, "continueButton"), report, "Rewards: continue after both claims");
-                Require(run.Progress.stage == RunStage.Map, "Completed rewards did not return to map.");
-                EnterNext(run);
-                Require(JsonUtility.ToJson(run.CaptureParty()) == crossing && !battle.Allies[battle.Allies.Count - 1].IsAlive,
-                    "Next encounter changed HP, shield, orientation, order, equipment, skill, backpack or dead-unit state.");
-                battle.StartBattle();
-                WinBattle(battle);
-                string beforeSkip = JsonUtility.ToJson(run.CaptureParty());
-                yield return DispatchButton(ReadField<Button>(run.View, "skipEquipment"), report, "Rewards: skip equipment");
-                Require(run.Progress.rewards.equipmentResolved && !run.Progress.rewards.skillResolved &&
-                    !run.ClaimEquipment(0), "Equipment skip did not independently consume its own group.");
-                yield return DispatchButton(ReadField<Button>(run.View, "skipSkill"), report, "Rewards: skip skill");
-                Require(run.Progress.rewards.IsComplete && JsonUtility.ToJson(run.CaptureParty()) == beforeSkip &&
-                    !run.ClaimSkill(run.Progress.rewards.skillOptions[0], 0), "Skill skip changed equipped skill or allowed a later claim.");
-                yield return DispatchButton(ReadField<Button>(run.View, "continueButton"), report, "Rewards: continue after both skips");
-                report.checks.Add("UI raycast + button dispatch: equipment claim, skill selection then eligible recipient, independent equipment/skill skips and continue after both groups (no physical mouse injection)");
-                report.checks.Add("Encounter boundaries preserve resources, both form flags, formation, equipment IDs, skill and backpack; casualties stay dead; independent skips preserve the current skill");
-
-                while (run.Progress.completedNodeIds.Count < 8)
+                bool duplicateRecruited = false;
+                bool casualtyChecked = false;
+                while (run.Progress.completedNodeIds.Count < 24)
                 {
+                    int fight = run.Progress.completedNodeIds.Count + 1;
+                    int expectedParty = fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 16 ? 3 : 4;
+                    Require(battle.Allies.Count == expectedParty, "Party changed outside a recruitment milestone.");
+                    string crossing = JsonUtility.ToJson(run.CaptureParty());
                     EnterNext(run);
-                    bool expectedBoss = run.Progress.completedNodeIds.Count == 7;
-                    Require(run.CurrentNode.isBoss == expectedBoss, "Boss did not appear as the eighth fight.");
+                    Require(JsonUtility.ToJson(run.CaptureParty()) == crossing, "Encounter boundary changed the persistent party.");
+                    Require(run.CurrentNode.layer + 1 == fight && run.CurrentNode.isBoss == (fight % 8 == 0), "Boss node or battle number is incorrect.");
+                    VerifyEncounter(run);
+                    int expectedTier = fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 12 ? 3 : fight <= 16 ? 4 : 5;
+                    Require(run.Chapter.rewardTiers[fight - 1] == expectedTier, "Reward tier does not follow the approved progression.");
+                    string casualtyExpected = null;
+                    if (fight == 5)
+                    {
+                        BattleUnitState casualty = battle.Allies[battle.Allies.Count - 1];
+                        casualty.RestorePersistentState(casualty.CurrentHealth, casualty.CurrentArmor, true, true, casualty.EquippedSkill);
+                        casualty.ApplyDamage(casualty.CurrentHealth + casualty.CurrentArmor);
+                        casualty.Heal(99);
+                        Require(!casualty.IsAlive, "Ordinary healing revived a combat casualty.");
+                        RunPartySnapshot expected = run.CaptureParty();
+                        expected.allies[expected.allies.Count - 1].health = 1;
+                        casualtyExpected = JsonUtility.ToJson(expected);
+                    }
                     battle.StartBattle();
+                    if (casualtyExpected != null)
+                    {
+                        string deadCheckpoint = JsonUtility.ToJson(run.Progress.battleCheckpoint);
+                        Require(run.Resume() && JsonUtility.ToJson(run.CaptureParty()) == deadCheckpoint &&
+                            !battle.Allies[battle.Allies.Count - 1].IsAlive, "Battle checkpoint revived or removed a casualty.");
+                        battle.StartBattle();
+                    }
                     WinBattle(battle);
-                    Require(run.Progress.stage == RunStage.Rewards, "A later victory did not enter rewards.");
-                    run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                    Require(run.Progress.stage == RunStage.Rewards && battle.Allies.Count == expectedParty, "Victory changed party membership.");
+                    VerifyEquipmentRewardTier(run, fight);
+                    if (casualtyExpected != null)
+                    {
+                        Require(JsonUtility.ToJson(run.CaptureParty()) == casualtyExpected, "Victory did not restore exactly one HP while preserving the casualty identity/form/equipment/skill.");
+                        casualtyChecked = true;
+                    }
+                    bool recruit = fight == 4 || fight == 8 || fight == 16;
+                    Require(run.Progress.rewards.recruitRequired == recruit, "Recruitment triggered at the wrong victory.");
+                    if (recruit)
+                    {
+                        RunRewardState rewards = run.Progress.rewards;
+                        Require(rewards.recruitOptions.Count == 3 && new HashSet<string>(rewards.recruitOptions).Count == 3,
+                            "Recruitment did not contain three different templates.");
+                        string recruitJson = JsonUtility.ToJson(rewards);
+                        Require(!run.ClaimEquipment(0) && !run.ClaimSkill(rewards.skillOptions[0], 0), "Normal rewards were claimable before mandatory recruitment.");
+                        run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                        Require(run.Progress.stage == RunStage.Rewards && JsonUtility.ToJson(run.Progress.rewards) == recruitJson,
+                            "Recruitment was skippable via reward operations.");
+                        Require(run.Resume() && JsonUtility.ToJson(run.Progress.rewards) == recruitJson && battle.Allies.Count == expectedParty,
+                            "Pending recruitment resume rerolled candidates or added a member.");
+                        int choice = 0;
+                        for (int i = 0; i < run.Progress.rewards.recruitOptions.Count; i++)
+                            foreach (BattleUnitState existing in battle.Allies)
+                                if (existing.SourceDefinition.contentId == run.Progress.rewards.recruitOptions[i]) { choice = i; duplicateRecruited = true; }
+                        string chosen = run.Progress.rewards.recruitOptions[choice];
+                        if (fight == 4)
+                        {
+                            yield return VerifyRecruitmentHover(run, report, reportPath);
+                            yield return Capture(report, reportPath, "CardSlots-recruit-cards");
+                        }
+                        bool reentered = false;
+                        bool reentryRejected = false;
+                        Action onRecruitChanged = () =>
+                        {
+                            if (reentered) return;
+                            reentered = true;
+                            reentryRejected = !run.ClaimRecruit(choice);
+                        };
+                        battle.PartyChanged += onRecruitChanged;
+                        try
+                        {
+                            yield return DispatchButton(ReadField<Button[]>(run.View, "recruitChoices")[choice], report, "Recruitment: mandatory choice after fight " + fight);
+                        }
+                        finally { battle.PartyChanged -= onRecruitChanged; }
+                        Require(reentered && reentryRejected, "A synchronous PartyChanged callback could recruit a second member from the same reward.");
+                        Require(!ReadField<BookTooltipView>(run.View, "recruitTooltip").IsVisible,
+                            "Recruitment transition left a stale candidate tooltip visible.");
+                        BattleUnitState joined = battle.Allies[battle.Allies.Count - 1];
+                        Require(battle.Allies.Count == expectedParty + 1 && joined.SourceDefinition.contentId == chosen &&
+                            joined.CurrentHealth == joined.MaxHealth && !joined.IsBack && !joined.IsRotated && joined.EquippedSkill == null,
+                            "Recruited member did not append with full health/default front/empty skill.");
+                        Require(run.CaptureParty().TryValidate(out _), "Duplicate-template recruitment reused member or equipment instance IDs.");
+                        string afterRecruit = JsonUtility.ToJson(run.CaptureParty());
+                        Require(!run.ClaimRecruit(choice) && run.Resume() && JsonUtility.ToJson(run.CaptureParty()) == afterRecruit &&
+                            !run.ClaimRecruit(choice), "Recruitment was repeatable or lost on resume.");
+                    }
+                    if (fight == 17) yield return VerifyHighTierEquipmentPersistence(run, report, reportPath);
+                    if (fight == 18) yield return VerifyLegacyPendingEquipment(run, report);
+                    string beforeSkip = JsonUtility.ToJson(run.CaptureParty());
+                    run.SkipEquipment(); run.SkipSkill();
+                    Require(run.Progress.rewards.IsComplete && JsonUtility.ToJson(run.CaptureParty()) == beforeSkip, "Reward skips changed party state.");
+                    run.ContinueAfterRewards();
+                    Require(run.Progress.stage == (fight == 24 ? RunStage.Won : RunStage.Map), "A stage Boss ended the run early or the final Boss failed to finish it.");
+                    if (fight == 8 || fight == 16) yield return Capture(report, reportPath, "PressureRun-map-after-" + fight);
                     yield return null;
                 }
-                Require(run.Progress.stage == RunStage.Won && run.Progress.completedNodeIds.Count == 8,
-                    "Seven normal encounters plus Boss did not complete the run.");
-                Require(run.Resume() && run.Progress.stage == RunStage.Won && battle.Phase == BattlePhase.Victory,
-                    "Completed run did not restore its result phase.");
+                Require(casualtyChecked && duplicateRecruited && battle.Allies.Count == 4, "Casualty or duplicate-template recruitment coverage was not reached.");
+                Require(run.Resume() && run.Progress.stage == RunStage.Won && run.Progress.completedNodeIds.Count == 24 && battle.Phase == BattlePhase.Victory,
+                    "Completed 24-fight run did not restore its settlement.");
                 battle.StartBattle();
-                Require(run.Progress.stage == RunStage.Won && battle.Phase == BattlePhase.Victory,
-                    "Completed run could restart the final encounter without a new run.");
-                yield return Capture(report, reportPath, "Run-04-won");
-                report.checks.Add("Real controller progression completes exactly seven normal fights and one Boss; saved victory remains settled and cannot start combat");
+                Require(battle.Phase == BattlePhase.Victory, "Final settlement allowed restarting the battle.");
+                yield return Capture(report, reportPath, "PressureRun-05-won");
+                report.checks.Add("All 24 real controller victories; 8/16 transition and 24-only win; exact pressure stats and reward tiers; mandatory 4/8/16 recruit UI, 1→2→3→4 membership, duplicate templates with distinct instances, candidate/claim persistence and PartyChanged reentry rejection");
+                report.checks.Add("All 24 actual equipment reward groups contain three distinct IDs of the fight's exact rarity tier: 1–4 common, 5–8 uncommon, 9–12 rare, 13–16 epic, 17–24 legendary");
+                report.checks.Add("Combat casualty cannot heal or act, stays dead in interrupted checkpoint, returns at exactly one HP on victory with identity/form/equipment/skill unchanged; encounter boundaries preserve the whole party");
 
+                yield return VerifyBattleActionUi(run, report);
                 run.StartNewRun(109);
                 EnterNext(run);
-                for (int i = 1; i < battle.Allies.Count; i++)
-                    battle.Allies[i].ApplyDamage(battle.Allies[i].CurrentHealth + battle.Allies[i].CurrentArmor);
                 survivor = battle.Allies[0];
                 survivor.ApplyDamage(survivor.CurrentHealth + survivor.CurrentArmor - 1);
-                battle.StartBattle();
-                battle.EndPlayerTurn();
+                battle.StartBattle(); battle.EndPlayerTurn();
                 timeout = Time.realtimeSinceStartup + 12f;
                 while (run.Progress.stage == RunStage.Battle)
                 {
@@ -296,28 +324,801 @@ namespace CardCards.Validation
                     if (battle.Phase == BattlePhase.PlayerTurn) battle.EndPlayerTurn();
                     yield return null;
                 }
-                Require(run.Progress.stage == RunStage.Lost && battle.Phase == BattlePhase.Defeat &&
-                    !File.Exists(run.SavePath), "Actual enemy turn did not produce defeat and clear this isolated run save.");
-                yield return Capture(report, reportPath, "Run-05-lost");
-                report.checks.Add("Actual enemy AI defeats the final 1-HP survivor, enters failure and clears only the isolated run save");
+                Require(run.Progress.stage == RunStage.Lost && battle.Phase == BattlePhase.Defeat && !File.Exists(run.SavePath),
+                    "All-party defeat must end the run without victory revival and clear only the isolated save.");
+                yield return Capture(report, reportPath, "PressureRun-06-lost");
                 run.StartNewRun(109);
-                Require(run.Progress.stage == RunStage.Map && run.Progress.completedNodeIds.Count == 0,
-                    "Failure could not restart as a fresh map.");
-                foreach (BattleUnitState ally in battle.Allies)
-                    Require(ally.IsAlive && ally.EquippedSkill == null, "New run did not reset casualties and skill slots.");
-                report.checks.Add("Restart after defeat creates a fresh living party with empty skill slots");
+                Require(run.Progress.stage == RunStage.Map && run.Progress.completedNodeIds.Count == 0 && battle.Allies.Count == 1 &&
+                    battle.Allies[0].IsAlive && battle.Allies[0].EquippedSkill == null, "Restart did not reset to one living unnamed swordsman.");
+                report.checks.Add("Actual weighted enemy AI defeats the final one-HP member; defeat clears only the isolated save; restart restores exactly one living member and empty skill");
             }
             finally { SetField(battle, "enemyActionDelay", previousDelay); }
+        }
+
+        private static void VerifyWhiteCardBackgrounds(RunController run)
+        {
+            BattleUnitState ally = run.Battle.Allies[0];
+            bool wasBack = ally.IsBack;
+            bool wasRotated = ally.IsRotated;
+            int health = ally.CurrentHealth, armor = ally.CurrentArmor;
+            try
+            {
+                for (int form = 0; form < 2; form++)
+                {
+                    ally.RestorePersistentState(health, armor, form != 0, false, ally.EquippedSkill);
+                    run.BattleView.Refresh();
+                    int checkedCards = 0;
+                    foreach (CharacterCardView card in run.BattleView.GetComponentsInChildren<CharacterCardView>())
+                    {
+                        if (card.Unit == null || !card.Unit.IsAlive) continue;
+                        Image background = ReadField<Image>(card, "cardBackground");
+                        Require(background != null && background.sprite == null && background.type == Image.Type.Simple &&
+                            background.color == Color.white, "A live card has a tinted, rounded or transparent background: " + card.Unit.Name);
+                        checkedCards++;
+                    }
+                    Require(checkedCards == run.Battle.Allies.Count + run.Battle.Enemies.Count,
+                        "White-background fixture did not inspect every live ally and enemy.");
+                }
+            }
+            finally
+            {
+                ally.RestorePersistentState(health, armor, wasBack, wasRotated, ally.EquippedSkill);
+                run.BattleView.Refresh();
+            }
+        }
+
+        private static IEnumerator VerifySingleCellEquipment(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            run.StartNewRun(313);
+            EnterNext(run);
+            BattleController battle = run.Battle;
+            var definitions = new HashSet<EquipmentDefinition>();
+            foreach (EquipmentDefinition definition in run.Chapter.rewardEquipment)
+                if (definition != null) definitions.Add(definition);
+            foreach (AllyDefinition ally in run.Chapter.partyTemplate.allies)
+                foreach (EquipmentDefinition definition in ally.startingEquipment)
+                    if (definition != null) definitions.Add(definition);
+            foreach (EquipmentDefinition definition in run.Chapter.partyTemplate.backpackEquipment)
+                if (definition != null) definitions.Add(definition);
+            Require(definitions.Count > 0, "No authored equipment was inspected.");
+            foreach (EquipmentDefinition definition in definitions)
+            {
+                var item = new EquipmentInstance(definition);
+                Require(definition.width == 1 && definition.height == 1 && item.Width == 1 && item.Height == 1 && !item.Rotated,
+                    "Authored equipment has not adopted the single-cell rule: " + definition.displayName);
+            }
+            VerifyEquipmentIconBindings(definitions);
+            yield return VerifyEquipmentRarityPreview(run, report, reportPath);
+            EquipmentDefinition legacy = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            try
+            {
+                legacy.displayName = "Legacy oversized equipment fixture";
+                legacy.width = 3; legacy.height = 2; legacy.canRotate = true;
+                var bag = new InventoryGridState(5, 3, "Single-cell capacity fixture");
+                for (int i = 0; i < 15; i++)
+                {
+                    var item = new EquipmentInstance(legacy, "legacy_capacity_" + i);
+                    Require(bag.TryAdd(item, i % 5, i / 5, true, out _) && item.Width == 1 && item.Height == 1 && !item.Rotated,
+                        "Legacy footprint or saved rotation prevented an item occupying exactly one cell.");
+                }
+                var overflow = new EquipmentInstance(legacy);
+                Require(bag.Placements.Count == 15 && !bag.TryFindSpace(overflow, false, out _, out _) &&
+                    !bag.TryAdd(overflow, 0, 0, false, out _) && overflow.Grid == null,
+                    "A 5x3 backpack did not hold exactly fifteen separate items or rejected placement lost the item.");
+            }
+            finally { Destroy(legacy); }
+
+            BattleUnitState owner = battle.Allies[0];
+            run.BattleView.InfoPanel.InspectUnit(owner);
+            run.BattleView.Refresh();
+            yield return null;
+            yield return null;
+            var visibleKinds = new HashSet<EquipmentSlotKind>();
+            foreach (EquipmentItemView itemView in run.BattleView.GetComponentsInChildren<EquipmentItemView>())
+            {
+                RequireEquipmentIcon(ReadField<Image>(itemView, "icon"), itemView.Item.Definition, "Equipped/backpack item");
+                RequireCenteredEquipmentIcon(ReadField<Image>(itemView, "icon"), "Equipped/backpack item");
+                visibleKinds.Add(itemView.Item.Definition.kind);
+            }
+            Require(visibleKinds.Count == 3, "Icon fixture did not inspect equipped and backpack items from all three equipment categories.");
+            yield return Capture(report, reportPath, "EquipmentArt-01-inventory-icons");
+            EquipmentInstance equipped = null;
+            foreach (EquipmentInstance item in owner.GetEquippedItems()) { equipped = item; break; }
+            Require(equipped != null, "Real equipment UI fixture requires an authored starting item.");
+            InventoryGridState slot = equipped.Grid;
+            string id = equipped.Id;
+            string beforeRightClick = JsonUtility.ToJson(run.CaptureParty());
+            yield return DispatchEquipmentPointer(run, equipped, PointerEventData.InputButton.Right, 1, report, "Equipment: hover previews; right-click does not rotate");
+            Require(JsonUtility.ToJson(run.CaptureParty()) == beforeRightClick && !equipped.Rotated && equipped.Grid == slot &&
+                run.BattleView.InfoPanel.HasItemTooltip && !battle.TryRotateEquipment(equipped, slot, out _),
+                "Equipment hover failed to preview, or right-click/the legacy rotation API changed the single-cell item.");
+            run.BattleView.InfoPanel.CloseTooltip();
+            yield return DispatchEquipmentPointer(run, equipped, PointerEventData.InputButton.Left, 2, report, "Equipment: double-click unequips one cell");
+            Require(equipped.Grid == battle.Backpack && equipped.Id == id && equipped.Width == 1 && equipped.Height == 1 && !equipped.Rotated,
+                "Double-click unequip changed identity or created a multi-cell item.");
+            EquipmentItemView bagItem = FindEquipmentView(run, equipped);
+            Require(((RectTransform)bagItem.transform).sizeDelta == run.BattleView.BackpackGrid.PlacementSize(equipped, false),
+                "Backpack equipment view does not occupy one displayed cell.");
+            yield return DispatchEquipmentPointer(run, equipped, PointerEventData.InputButton.Left, 2, report, "Equipment: double-click equips same instance");
+            Require(equipped.Grid == slot && equipped.Id == id && slot.Placements.Count == 1 && !equipped.Rotated,
+                "Double-click equip did not restore the same item to its typed slot.");
+
+            yield return VerifySingleCellDrag(run, report, reportPath);
+
+            // JsonUtility materializes null nested DTOs as empty objects; preserve the
+            // same presence semantics as RunSaveService before constructing this fixture.
+            // Only this suite's explicitly isolated directory is written; ordinary player saves are never opened.
+            var oldProgress = JsonUtility.FromJson<RunProgress>(JsonUtility.ToJson(run.Progress));
+            if (run.Progress.rewards == null) oldProgress.rewards = null;
+            if (run.Progress.battleCheckpoint == null) oldProgress.battleCheckpoint = null;
+            oldProgress.party = run.CaptureParty();
+            RunPartySnapshot normalized = oldProgress.party.Clone();
+            int legacyItems = 0;
+            foreach (RunAllySnapshot ally in oldProgress.party.allies)
+                foreach (RunEquippedItemSnapshot item in ally.equipment) { item.rotated = true; legacyItems++; }
+            foreach (RunItemSnapshot item in oldProgress.party.backpack) { item.rotated = true; legacyItems++; }
+            Require(legacyItems > 0, "Old-save compatibility fixture did not contain any legacy rotated equipment.");
+            var saves = new RunSaveService(RequireIsolatedSaveDirectory());
+            Require(saves.Save(oldProgress, out string saveError) && run.Resume(), "Legacy equipment save failed to resume: " + saveError);
+            Require(JsonUtility.ToJson(run.CaptureParty()) == JsonUtility.ToJson(normalized),
+                "Legacy saved rotation normalization changed member/item IDs, positions, health, armor, form, skills or backpack contents.");
+            report.checks.Add("Equipment art: thirty base/rarity sprite variants, six original common copies, all real equipped/backpack icons and drag ghost use centered symmetric insets with hidden labels, retain their sprite/aspect and never block pointer input; helmet remains unbound reserve art");
+            report.checks.Add("Single-cell equipment: authored sizes, legacy oversized/rotated input normalization, exact fifteen-item capacity, real hover details with inert right-click, double-click equip/unequip, offset-grab valid drag and occupied-cell drag rollback, rejected rotate API, isolated legacy-save resume preserves identity/resources");
+        }
+
+        private static IEnumerator VerifyEquipmentRewardIcons(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            yield return null;
+            yield return null;
+            Button[] choices = ReadField<Button[]>(run.View, "equipmentChoices");
+            Require(run.View.RewardsVisible && run.Progress.rewards.equipmentOptions.Count == 3,
+                "Equipment icon reward fixture requires the real three-choice reward panel.");
+            for (int i = 0; i < run.Progress.rewards.equipmentOptions.Count; i++)
+            {
+                EquipmentDefinition definition = run.Chapter.FindEquipment(run.Progress.rewards.equipmentOptions[i]);
+                Image icon = FindRewardEquipmentIcon(choices[i], definition);
+                RequireEquipmentIcon(icon, definition, "Equipment reward option " + i);
+                Text label = choices[i].GetComponentInChildren<Text>(true);
+                Require(label != null && label.text.Contains(definition.RarityName), "Equipment reward omits its rarity name.");
+                RequireRewardIconRaycast(choices[i], icon, report, "Equipment reward icon remains clickable " + i);
+            }
+            yield return Capture(report, reportPath, "EquipmentArt-03-reward-icons");
+        }
+
+        private static Image FindRewardEquipmentIcon(Button button, EquipmentDefinition definition)
+        {
+            foreach (Image image in button.GetComponentsInChildren<Image>())
+                if (image != button.image && image.sprite == definition.icon) return image;
+            throw new InvalidOperationException("RunVerification: Reward icon missing for " + definition.displayName);
+        }
+
+        private static Vector2 RequireRewardIconRaycast(Button button, Image icon, BattleVerificationReport report, string operation)
+        {
+            Canvas.ForceUpdateCanvases();
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(null, icon.rectTransform.TransformPoint(icon.rectTransform.rect.center));
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
+            Require(hits.Count > 0 && (hits[0].gameObject == button.gameObject || hits[0].gameObject.transform.IsChildOf(button.transform)),
+                operation + ": equipment reward is blocked at the icon centre.");
+            report.inputDiagnostics.Add("UI reward icon raycast: " + operation + ", top=" + hits[0].gameObject.name
+                + ", physicalMouseInjected=false");
+            return point;
+        }
+
+        private static IEnumerator DispatchEquipmentRewardIcon(RunController run, int index, BattleVerificationReport report)
+        {
+            yield return null;
+            yield return null;
+            Button choice = ReadField<Button[]>(run.View, "equipmentChoices")[index];
+            EquipmentDefinition definition = run.Chapter.FindEquipment(run.Progress.rewards.equipmentOptions[index]);
+            Image icon = FindRewardEquipmentIcon(choice, definition);
+            Vector2 point = RequireRewardIconRaycast(choice, icon, report, "Rewards: click imported equipment art");
+            int before = run.Battle.Backpack.Placements.Count;
+            ExecuteEvents.Execute(choice.gameObject,
+                new PointerEventData(EventSystem.current) { position = point, button = PointerEventData.InputButton.Left },
+                ExecuteEvents.pointerClickHandler);
+            Require(run.Progress.rewards.equipmentResolved && run.Progress.rewards.chosenEquipmentId == definition.contentId &&
+                run.Battle.Backpack.Placements.Count == before + 1,
+                "Clicking imported reward art failed to claim exactly one matching equipment item.");
+            yield return null;
+        }
+
+        private static void VerifyEquipmentIconBindings(HashSet<EquipmentDefinition> runDefinitions)
+        {
+            var definitions = new HashSet<EquipmentDefinition>(runDefinitions);
+            Require(runDefinitions.Count == 30, "Run equipment must contain all six base items in all five rarity tiers.");
+#if UNITY_EDITOR
+            // Player references its thirty run assets. The Editor additionally
+            // checks the six original common definitions retained for older scenes.
+            foreach (string guid in UnityEditor.AssetDatabase.FindAssets("t:EquipmentDefinition",
+                new[] { "Assets/Data/Equipment", "Assets/Data/Run/Equipment" }))
+            {
+                EquipmentDefinition definition = UnityEditor.AssetDatabase.LoadAssetAtPath<EquipmentDefinition>(
+                    UnityEditor.AssetDatabase.GUIDToAssetPath(guid));
+                if (definition != null) definitions.Add(definition);
+            }
+            Require(definitions.Count == 36, "Equipment art fixture expected thirty run plus six original equipment definitions.");
+            foreach (string name in new[] { "Sword", "Breastplate", "Ring", "Helmet" })
+            {
+                Sprite imported = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/Equipment/" + name + ".png");
+                Require(imported != null && imported.texture != null && imported.texture.name == name,
+                    "Equipment artwork did not import as a sprite: " + name);
+            }
+#endif
+            var common = new Dictionary<string, EquipmentDefinition>(StringComparer.Ordinal);
+            foreach (EquipmentDefinition definition in runDefinitions)
+                if (definition.rarity == EquipmentRarity.Common) common.Add(definition.contentId, definition);
+            Require(common.Count == 6, "Each rarity tier requires all six base equipment definitions.");
+            var sprites = new Dictionary<string, Sprite>(StringComparer.Ordinal);
+            foreach (EquipmentDefinition definition in definitions)
+            {
+                int tier = (int)definition.rarity + 1;
+                Require(tier >= 1 && tier <= 5, "Equipment has an invalid rarity: " + definition.contentId);
+                string suffix = "_r" + tier;
+                string baseId = tier == 1 ? definition.contentId : definition.contentId.EndsWith(suffix, StringComparison.Ordinal)
+                    ? definition.contentId.Substring(0, definition.contentId.Length - suffix.Length) : string.Empty;
+#if UNITY_EDITOR
+                if (tier == 1 && string.IsNullOrEmpty(baseId) && !runDefinitions.Contains(definition))
+                    baseId = "equipment_" + definition.name.ToLowerInvariant();
+#endif
+                Require(common.TryGetValue(baseId, out EquipmentDefinition baseline), "Upgrade has no matching common definition: " + definition.contentId);
+                string expected = EquipmentArtBaseName(baseId) + "_R" + tier;
+                Require(definition.icon != null && definition.icon.texture != null && definition.icon.texture.name == expected,
+                    "Equipment base/rarity uses the wrong imported art: " + definition.contentId);
+                Require(definition.kind == baseline.kind && definition.width == 1 && definition.height == 1 && !definition.canRotate,
+                    "Rarity upgrade changed equipment slot or single-cell rules: " + definition.contentId);
+                if (sprites.TryGetValue(expected, out Sprite previous))
+                    Require(previous == definition.icon, "Original and run common equipment do not share their assigned variant sprite.");
+                else sprites.Add(expected, definition.icon);
+                float multiplier = new[] { 1f, 1.5f, 2f, 2.75f, 3.5f }[tier - 1];
+                RequireScaledEquipmentEnd(baseline.top, definition.top, multiplier, definition.contentId + " top");
+                RequireScaledEquipmentEnd(baseline.bottom, definition.bottom, multiplier, definition.contentId + " bottom");
+            }
+            Require(sprites.Count == 30 && new HashSet<Sprite>(sprites.Values).Count == 30,
+                "All thirty base/rarity equipment variants must use distinct imported sprites.");
+            foreach (EquipmentDefinition baseline in common.Values)
+                for (int tier = 1; tier <= 5; tier++)
+                    Require(sprites.ContainsKey(EquipmentArtBaseName(baseline.contentId) + "_R" + tier),
+                        "An equipment base is missing a rarity tier.");
+        }
+
+        private static string EquipmentArtBaseName(string baseId)
+        {
+            switch (baseId)
+            {
+                case "equipment_charm": return "Charm";
+                case "equipment_dagger": return "Dagger";
+                case "equipment_ironsword": return "IronSword";
+                case "equipment_leatherarmor": return "LeatherArmor";
+                case "equipment_scalearmor": return "ScaleArmor";
+                case "equipment_warmark": return "WarMark";
+                default: throw new InvalidOperationException("RunVerification: Unknown equipment base ID: " + baseId);
+            }
+        }
+
+        private static void RequireScaledEquipmentEnd(EquipmentEndDefinition common, EquipmentEndDefinition upgrade, float multiplier, string operation)
+        {
+            Require(common != null && upgrade != null && upgrade.attack == Mathf.CeilToInt(common.attack * multiplier) &&
+                upgrade.health == Mathf.CeilToInt(common.health * multiplier) && upgrade.armor == Mathf.CeilToInt(common.armor * multiplier),
+                operation + ": rarity stats do not match the common item's multiplier with upward rounding.");
+            RequireScaledEquipmentEffects(common.standby, upgrade.standby, multiplier, operation + " standby");
+            RequireScaledEquipmentEffects(common.rotation, upgrade.rotation, multiplier, operation + " rotation");
+        }
+
+        private static void RequireScaledEquipmentEffects(EffectDefinition[] common, EffectDefinition[] upgrade, float multiplier, string operation)
+        {
+            Require((common == null) == (upgrade == null), operation + ": rarity changed null effect presence.");
+            if (common == null) return;
+            Require(common.Length == upgrade.Length, operation + ": rarity changed the number of effects.");
+            for (int i = 0; i < common.Length; i++)
+            {
+                Require((common[i] == null) == (upgrade[i] == null), operation + ": rarity changed an effect's presence.");
+                if (common[i] == null) continue;
+                Require(upgrade[i].kind == common[i].kind && upgrade[i].target == common[i].target &&
+                    Mathf.Approximately(upgrade[i].scaling, common[i].scaling) &&
+                    upgrade[i].amount == Mathf.CeilToInt(common[i].amount * multiplier),
+                    operation + ": rarity changed effect kind/target/scaling or failed to scale only its integer amount.");
+            }
+        }
+
+        private static void RequireEquipmentIcon(Image icon, EquipmentDefinition definition, string operation)
+        {
+            Require(icon != null && icon.gameObject.activeInHierarchy && icon.enabled && icon.sprite == definition.icon &&
+                icon.sprite != null && icon.type == Image.Type.Simple && icon.preserveAspect && !icon.raycastTarget,
+                operation + ": missing, mismatched, stretched or pointer-blocking equipment icon for " + definition.displayName);
+        }
+
+        private static void RequireCenteredEquipmentIcon(Image icon, string operation)
+        {
+            RectTransform rect = icon.rectTransform;
+            Require(rect.anchorMin == Vector2.zero && rect.anchorMax == Vector2.one &&
+                rect.offsetMin == new Vector2(6f, 6f) && rect.offsetMax == new Vector2(-6f, -6f) &&
+                rect.rect.width > 0f && rect.rect.height > 0f,
+                operation + ": icon does not use equal six-pixel insets on all four sides.");
+            Text label = icon.transform.parent.Find("Label")?.GetComponent<Text>();
+            Require(label != null && !label.enabled && !label.raycastTarget,
+                operation + ": an item with art still shows its fallback label or intercepts input.");
+        }
+
+        private static void VerifyEquipmentRewardTier(RunController run, int fight)
+        {
+            int tier = fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 12 ? 3 : fight <= 16 ? 4 : 5;
+            List<string> options = run.Progress.rewards.equipmentOptions;
+            Require(run.Chapter.rewardTiers[fight - 1] == tier && options.Count == 3 &&
+                new HashSet<string>(options, StringComparer.Ordinal).Count == 3,
+                "Fight " + fight + " did not generate three distinct equipment rewards at the configured tier.");
+            foreach (string id in options)
+            {
+                EquipmentDefinition definition = run.Chapter.FindEquipment(id);
+                Require(definition != null && (int)definition.rarity + 1 == tier,
+                    "Fight " + fight + " generated equipment of the wrong rarity: " + id);
+            }
+        }
+
+        private static IEnumerator VerifyEquipmentRarityPreview(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            Canvas canvas = run.BattleView.GetComponent<Canvas>();
+            Image panel = BattleUiFactory.Image("Verification Only Equipment Rarity Preview", canvas.transform,
+                new Color(.94f, .90f, .79f, 1f));
+            RectTransform rect = panel.rectTransform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = Vector2.zero;
+            rect.sizeDelta = new Vector2(700f, 590f);
+            try
+            {
+                Font font = BattleView.GetInterfaceFont();
+                Text heading = BattleUiFactory.Text("Heading", rect, font, 24);
+                heading.rectTransform.anchoredPosition = new Vector2(20f, -12f);
+                heading.rectTransform.sizeDelta = new Vector2(660f, 42f);
+                heading.color = new Color(.24f, .18f, .12f, 1f);
+                heading.text = "装备五档图标 · 验证预览";
+                RectTransform gridRect = BattleUiFactory.Rect("Thirty Real Equipment Icons", rect);
+                gridRect.anchoredPosition = new Vector2(248f, -110f);
+                gridRect.sizeDelta = new Vector2(368f, 444f);
+                InventoryGridView gridView = gridRect.gameObject.AddComponent<InventoryGridView>();
+                SetField(gridView, "cellSize", new Vector2(64f, 64f));
+                SetField(gridView, "cellGap", new Vector2(12f, 12f));
+                var grid = new InventoryGridState(5, 6, "Verification-only rarity preview");
+                string[] bases = { "equipment_ironsword", "equipment_dagger", "equipment_leatherarmor",
+                    "equipment_scalearmor", "equipment_charm", "equipment_warmark" };
+                for (int row = 0; row < bases.Length; row++)
+                {
+                    EquipmentDefinition common = run.Chapter.FindEquipment(bases[row]);
+                    Require(common != null, "Rarity preview is missing a common base item.");
+                    Text baseLabel = BattleUiFactory.Text("Base " + row, rect, font, 20);
+                    baseLabel.text = common.displayName;
+                    baseLabel.color = heading.color;
+                    baseLabel.rectTransform.anchoredPosition = new Vector2(18f, -110f - row * 76f);
+                    baseLabel.rectTransform.sizeDelta = new Vector2(210f, 64f);
+                    for (int tier = 1; tier <= 5; tier++)
+                    {
+                        EquipmentDefinition definition = run.Chapter.FindEquipment(bases[row] + (tier == 1 ? "" : "_r" + tier));
+                        Require(definition != null && grid.TryAdd(new EquipmentInstance(definition), tier - 1, row, false, out _),
+                            "Rarity preview could not place a real authored equipment variant.");
+                        VerifyEquipmentTooltipContent(new EquipmentInstance(definition));
+                        if (row != 0) continue;
+                        Text rarityLabel = BattleUiFactory.Text("Tier " + tier, rect, font, 19);
+                        rarityLabel.text = definition.RarityName;
+                        rarityLabel.color = definition.RarityColor;
+                        rarityLabel.rectTransform.anchoredPosition = new Vector2(240f + (tier - 1) * 76f, -60f);
+                        rarityLabel.rectTransform.sizeDelta = new Vector2(80f, 42f);
+                    }
+                }
+                gridView.Initialize(run.BattleView);
+                gridView.Bind(grid);
+                gridView.Refresh();
+                yield return null;
+                yield return null;
+                EquipmentItemView armor = null;
+                int checkedIcons = 0;
+                foreach (EquipmentItemView itemView in gridView.GetComponentsInChildren<EquipmentItemView>())
+                {
+                    RequireEquipmentIcon(ReadField<Image>(itemView, "icon"), itemView.Item.Definition, "Rarity preview");
+                    RequireCenteredEquipmentIcon(ReadField<Image>(itemView, "icon"), "Rarity preview");
+                    if (itemView.Item.Definition.contentId == "equipment_scalearmor_r5") armor = itemView;
+                    checkedIcons++;
+                }
+                Require(checkedIcons == 30 && armor != null, "Rarity preview did not display all thirty authored icons.");
+                yield return Capture(report, reportPath, "EquipmentRarity-01-five-tier-preview");
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null,
+                    ((RectTransform)armor.transform).TransformPoint(((RectTransform)armor.transform).rect.center));
+                ExecuteEvents.Execute(armor.gameObject, new PointerEventData(EventSystem.current) { position = point },
+                    ExecuteEvents.pointerEnterHandler);
+                BookTooltipView tooltip = run.BattleView.InfoPanel.Tooltip;
+                string body = ReadField<Text>(tooltip, "bodyText").text;
+                Require(tooltip.IsVisible && tooltip.Title == armor.Item.Definition.displayName &&
+                    body.Contains("稀有度：传说") && body.Contains("生命 +7") && body.Contains("护盾 +14") &&
+                    !body.Contains("攻击") && !body.Contains("静置") && !body.Contains("旋转"),
+                    "Real legendary armor hover tooltip omitted its positive stats or retained empty stat/effect sections.");
+                yield return Capture(report, reportPath, "EquipmentRarity-02-filtered-tooltip");
+                VerifyEmptyEquipmentTooltip();
+                report.checks.Add("Five rarity tiers: thirty real authored icon previews, exact 1/1.5/2/2.75/3.5 upward-rounded integer stats/effect amounts with unchanged effect kinds/targets/scaling; real armor hover tooltip shows rarity and meaningful stats only");
+            }
+            finally
+            {
+                run.BattleView.InfoPanel.CloseTooltip();
+                panel.gameObject.SetActive(false);
+                Destroy(panel.gameObject);
+            }
+            yield return null;
+        }
+
+        private static string EquipmentTooltipBody(EquipmentInstance item)
+        {
+            MethodInfo method = typeof(BattleInfoPanelView).GetMethod("DescribeItem", BindingFlags.Static | BindingFlags.NonPublic);
+            Require(method != null, "Real equipment tooltip formatter is unavailable.");
+            return (string)method.Invoke(null, new object[] { item });
+        }
+
+        private static void VerifyEquipmentTooltipContent(EquipmentInstance item)
+        {
+            string body = EquipmentTooltipBody(item);
+            Require(body.Contains("稀有度：" + item.Definition.RarityName) && !body.Contains("攻击 0") &&
+                !body.Contains("生命 0") && !body.Contains("护盾 0") && !body.Contains("静置：无") && !body.Contains("旋转：无"),
+                "Equipment tooltip retains empty stats/actions or omits rarity: " + item.Definition.contentId);
+            int standby = 0, rotation = 0;
+            foreach (EquipmentEndDefinition end in new[] { item.Definition.top, item.Definition.bottom })
+            {
+                if (HasMeaningfulEquipmentEffects(end.standby)) standby++;
+                if (HasMeaningfulEquipmentEffects(end.rotation)) rotation++;
+            }
+            Require(body.Split(new[] { "静置：" }, StringSplitOptions.None).Length - 1 == standby &&
+                body.Split(new[] { "旋转：" }, StringSplitOptions.None).Length - 1 == rotation,
+                "Equipment tooltip hid a meaningful action or retained an empty action: " + item.Definition.contentId);
+        }
+
+        private static bool HasMeaningfulEquipmentEffects(EffectDefinition[] effects)
+        {
+            if (effects != null)
+                foreach (EffectDefinition effect in effects)
+                    if (effect != null && (effect.amount != 0 || !Mathf.Approximately(effect.scaling, 0f))) return true;
+            return false;
+        }
+
+        private static void VerifyEmptyEquipmentTooltip()
+        {
+            EquipmentDefinition empty = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            try
+            {
+                empty.displayName = "Empty stats fixture";
+                empty.top.standby = new[] { new EffectDefinition { amount = 0, scaling = 0f } };
+                string body = EquipmentTooltipBody(new EquipmentInstance(empty));
+                Require(!body.Contains("上端") && !body.Contains("下端") && !body.Contains("静置") && !body.Contains("旋转"),
+                    "An empty or zero-effect equipment end still produced a tooltip section.");
+            }
+            finally { Destroy(empty); }
+        }
+
+        private static IEnumerator VerifyHighTierEquipmentPersistence(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            Require(run.Progress.completedNodeIds.Count == 17, "High-tier persistence fixture must use an earned seventeenth victory.");
+            int choice = FindEquipmentThatFits(run);
+            Require(choice >= 0, "No real legendary reward fits the backpack.");
+            EquipmentDefinition definition = run.Chapter.FindEquipment(run.Progress.rewards.equipmentOptions[choice]);
+            Require(definition.rarity == EquipmentRarity.Legendary && definition.contentId.EndsWith("_r5", StringComparison.Ordinal),
+                "High-tier fixture did not select a real legendary variant.");
+            yield return VerifyEquipmentRewardIcons(run, report, reportPath);
+            yield return DispatchEquipmentRewardIcon(run, choice, report);
+            EquipmentInstance item = null;
+            foreach (InventoryPlacement placement in run.Battle.Backpack.Placements)
+                if (placement.Item.Definition.contentId == definition.contentId) { item = placement.Item; break; }
+            Require(item != null, "Claimed legendary reward was not added to the backpack.");
+            string instanceId = item.Id;
+            yield return DispatchButton(ReadField<Button>(run.View, "viewMapButton"), report, "Legendary equipment: open real backpack");
+            BattleUnitState recipient = run.Battle.Allies[0];
+            run.BattleView.InfoPanel.InspectUnit(recipient);
+            run.BattleView.Refresh();
+            yield return null;
+            yield return null;
+            EquipmentItemView bagView = FindEquipmentView(run, item);
+            RequireEquipmentIcon(ReadField<Image>(bagView, "icon"), definition, "Legendary backpack item");
+            RequireCenteredEquipmentIcon(ReadField<Image>(bagView, "icon"), "Legendary backpack item");
+            yield return Capture(report, reportPath, "EquipmentRarity-03-high-tier-backpack");
+            EquipmentInstance previous = null;
+            foreach (EquipmentInstance equipped in recipient.GetEquippedItems())
+                if (equipped.Definition.kind == definition.kind) { previous = equipped; break; }
+            if (previous != null)
+                Require(run.Battle.TryAutoMoveEquipment(previous, previous.Grid, recipient, out _),
+                    "Legendary equip fixture could not free the matching real equipment slot.");
+            int beforeAttack = recipient.Attack, beforeHealth = recipient.MaxHealth, beforeArmor = recipient.MaxArmor;
+            yield return DispatchEquipmentPointer(run, item, PointerEventData.InputButton.Left, 2, report,
+                "Legendary equipment: double-click earned variant into matching slot");
+            Require(item.Grid.Owner == recipient && item.Id == instanceId &&
+                (recipient.Attack > beforeAttack || recipient.MaxHealth > beforeHealth || recipient.MaxArmor > beforeArmor),
+                "Equipping the legendary reward did not apply its authored positive stats to the recipient.");
+            string snapshot = JsonUtility.ToJson(run.CaptureParty());
+            int attack = recipient.Attack, maxHealth = recipient.MaxHealth, maxArmor = recipient.MaxArmor;
+            string definitionStats = JsonUtility.ToJson(definition);
+            Require(run.Resume() && run.Progress.stage == RunStage.Rewards &&
+                run.Progress.rewards.chosenEquipmentId == definition.contentId && JsonUtility.ToJson(run.CaptureParty()) == snapshot,
+                "Legendary reward claim/equip or its complete party state was lost during isolated save/resume.");
+            recipient = run.Battle.Allies[0];
+            EquipmentInstance restored = null;
+            foreach (EquipmentInstance equipped in recipient.GetEquippedItems()) if (equipped.Id == instanceId) restored = equipped;
+            Require(restored != null && restored.Definition.contentId == definition.contentId &&
+                restored.Definition.rarity == EquipmentRarity.Legendary && JsonUtility.ToJson(restored.Definition) == definitionStats &&
+                recipient.Attack == attack && recipient.MaxHealth == maxHealth && recipient.MaxArmor == maxArmor,
+                "Resuming a legendary item changed its instance/variant ID, rarity, authored stats or applied combat stats.");
+            report.checks.Add("Earned fight-17 legendary reward: real icon claim, centered icon without name in the actual backpack, double-click equip applies positive stats, isolated save/resume preserves variant/instance IDs, rarity, authored effects and recipient combat stats");
+        }
+
+        private static IEnumerator VerifyLegacyPendingEquipment(RunController run, BattleVerificationReport report)
+        {
+            Require(run.Progress.completedNodeIds.Count == 18, "Legacy pending-reward fixture requires an earned high-tier victory.");
+            // Only the explicitly isolated test save is replaced. This models a saved
+            // pre-rarity pending common reward; generation itself was checked first.
+            RunProgress legacy = JsonUtility.FromJson<RunProgress>(JsonUtility.ToJson(run.Progress));
+            if (run.Progress.battleCheckpoint == null) legacy.battleCheckpoint = null;
+            legacy.party = run.CaptureParty();
+            legacy.rewards.equipmentOptions = new List<string>
+                { "equipment_ironsword", "equipment_scalearmor", "equipment_charm" };
+            legacy.rewards.equipmentResolved = false;
+            legacy.rewards.chosenEquipmentId = string.Empty;
+            var saves = new RunSaveService(RequireIsolatedSaveDirectory());
+            Require(saves.Save(legacy, out string error) && run.Resume() && run.Progress.stage == RunStage.Rewards,
+                "Legacy pending common reward failed isolated resume: " + error);
+            string candidates = JsonUtility.ToJson(run.Progress.rewards);
+            Require(run.Resume() && JsonUtility.ToJson(run.Progress.rewards) == candidates,
+                "Resuming an old pending reward rerolled or replaced its saved common candidates with the new high-tier pool.");
+            yield return DispatchEquipmentRewardIcon(run, 0, report);
+            Require(run.Progress.rewards.chosenEquipmentId == "equipment_ironsword" && run.Resume() &&
+                run.Progress.rewards.equipmentResolved && run.Progress.rewards.chosenEquipmentId == "equipment_ironsword",
+                "A saved common reward could not be claimed/persisted at a later legendary reward tier.");
+            report.checks.Add("Legacy saved common pending equipment rewards remain claimable at fight 18; resume retains candidates and claim state while rarity filtering affects only newly generated rewards");
+        }
+
+        private static IEnumerator VerifySingleCellDrag(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            InventoryGridState bag = run.Battle.Backpack;
+            Require(bag.Width == 5 && bag.Height == 3 && bag.Placements.Count >= 2,
+                "Single-cell drag fixture requires at least two authored backpack items.");
+            EquipmentInstance moving = bag.Placements[0].Item;
+            EquipmentInstance occupied = bag.Placements[1].Item;
+            int originalX = moving.X, originalY = moving.Y;
+            string originalParty = JsonUtility.ToJson(run.CaptureParty());
+            int freeX = -1, freeY = -1;
+            for (int y = bag.Height - 1; y >= 0 && freeX < 0; y--)
+                for (int x = bag.Width - 1; x >= 0; x--)
+                    if (bag.CanPlace(moving, x, y, false, out _) && (x != originalX || y != originalY))
+                    { freeX = x; freeY = y; break; }
+            Require(freeX >= 0, "Single-cell drag fixture has no separate empty destination.");
+            try
+            {
+                yield return DispatchEquipmentDrag(run, moving, freeX, freeY, true, report,
+                    "Equipment drag: offset grab to empty backpack cell", reportPath);
+                Require(ReferenceEquals(moving.Grid, bag) && moving.X == freeX && moving.Y == freeY &&
+                    moving.Width == 1 && moving.Height == 1 && !moving.Rotated,
+                    "Single-cell drag failed to commit the target cell without changing the footprint.");
+                string beforeRejected = JsonUtility.ToJson(run.CaptureParty());
+                yield return DispatchEquipmentDrag(run, moving, occupied.X, occupied.Y, false, report,
+                    "Equipment drag: occupied cell rejects and rolls back");
+                Require(JsonUtility.ToJson(run.CaptureParty()) == beforeRejected && ReferenceEquals(moving.Grid, bag),
+                    "Dropping on an occupied cell changed party resources, identity or placement.");
+            }
+            finally
+            {
+                foreach (EquipmentItemView view in run.BattleView.GetComponentsInChildren<EquipmentItemView>(true)) view.CancelDrag();
+                Require(run.Battle.TryMoveEquipment(moving, moving.Grid, bag, originalX, originalY, false, out _),
+                    "Single-cell drag fixture could not restore its starting placement.");
+            }
+            yield return null;
+            Require(JsonUtility.ToJson(run.CaptureParty()) == originalParty && !run.BattleView.IsDraggingEquipment,
+                "Single-cell drag cleanup did not restore the exact party baseline.");
+        }
+
+        private static IEnumerator DispatchEquipmentDrag(RunController run, EquipmentInstance item, int targetX, int targetY,
+            bool expectedValid, BattleVerificationReport report, string operation, string captureReportPath = null)
+        {
+            yield return null;
+            yield return null;
+            EquipmentItemView source = FindEquipmentView(run, item);
+            InventoryGridView destination = run.BattleView.BackpackGrid;
+            Canvas.ForceUpdateCanvases();
+            RectTransform sourceRect = (RectTransform)source.transform;
+            // An off-centre grab catches assumptions retained from multi-cell footprints.
+            Vector2 localGrab = sourceRect.rect.center + new Vector2(sourceRect.rect.width * .22f, sourceRect.rect.height * .18f);
+            Vector2 press = RectTransformUtility.WorldToScreenPoint(null, sourceRect.TransformPoint(localGrab));
+            Rect bounds = destination.Rect.rect;
+            Vector2 cellCenter = new Vector2(bounds.xMin + (targetX + .5f) * destination.CellStep.x,
+                bounds.yMax - (targetY + .5f) * destination.CellStep.y);
+            Vector2 target = RectTransformUtility.WorldToScreenPoint(null, destination.Rect.TransformPoint(cellCenter));
+            var pointer = new PointerEventData(EventSystem.current)
+            {
+                position = press, pressPosition = press, button = PointerEventData.InputButton.Left,
+                pointerDrag = source.gameObject
+            };
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(pointer, hits);
+            Require(hits.Count > 0 && (hits[0].gameObject == source.gameObject || hits[0].gameObject.transform.IsChildOf(source.transform)),
+                operation + ": source equipment is blocked at the actual grab point.");
+            pointer.pointerPressRaycast = hits[0];
+            pointer.pointerCurrentRaycast = hits[0];
+            ExecuteEvents.Execute(source.gameObject, pointer, ExecuteEvents.initializePotentialDrag);
+            ExecuteEvents.Execute(source.gameObject, pointer, ExecuteEvents.beginDragHandler);
+            Require(source.IsDragging && run.BattleView.IsDraggingEquipment, operation + ": real begin-drag handler did not start a drag.");
+            RectTransform ghost = ReadField<RectTransform>(source, "ghost");
+            Require(ghost != null && ghost.sizeDelta == destination.PlacementSize(item, false), operation + ": ghost is not exactly one displayed cell.");
+            CanvasGroup ghostGroup = ghost.GetComponent<CanvasGroup>();
+            Require(ghostGroup != null && !ghostGroup.blocksRaycasts && !ghostGroup.interactable, operation + ": drag ghost blocks input.");
+            Transform ghostIconObject = ghost.Find("Icon");
+            Require(ghostIconObject != null, operation + ": drag ghost omitted the equipment icon.");
+            RequireEquipmentIcon(ghostIconObject.GetComponent<Image>(), item.Definition, "Equipment drag ghost");
+            RequireCenteredEquipmentIcon(ghostIconObject.GetComponent<Image>(), "Equipment drag ghost");
+            pointer.position = target;
+            pointer.dragging = true;
+            ExecuteEvents.Execute(source.gameObject, pointer, ExecuteEvents.dragHandler);
+            Image preview = ReadField<Image>(destination, "placementPreview");
+            Require(ReferenceEquals(ReadField<InventoryGridView>(source, "hoveredGrid"), destination) &&
+                ReadField<int>(source, "hoveredX") == targetX && ReadField<int>(source, "hoveredY") == targetY &&
+                ReadField<bool>(source, "validPlacement") == expectedValid && preview != null && preview.gameObject.activeInHierarchy &&
+                preview.rectTransform.sizeDelta == destination.PlacementSize(item, false) &&
+                (expectedValid ? preview.color.g > preview.color.r : preview.color.r > preview.color.g),
+                operation + ": target cell, single-cell preview or valid/invalid colour differs from the actual drop.");
+            report.inputDiagnostics.Add("UI equipment source raycast + initialize/begin/drag/end handler dispatch: " + operation
+                + ", target=" + targetX + "," + targetY + ", physicalMouseInjected=false");
+            if (!string.IsNullOrEmpty(captureReportPath)) yield return Capture(report, captureReportPath, "EquipmentArt-02-drag-icon");
+            ExecuteEvents.Execute(source.gameObject, pointer, ExecuteEvents.endDragHandler);
+            Require(!run.BattleView.IsDraggingEquipment && !source.IsDragging && ReadField<RectTransform>(source, "ghost") == null &&
+                !preview.gameObject.activeSelf, operation + ": end-drag did not clear ghost, preview and drag state.");
+            yield return null;
+        }
+
+        private static EquipmentItemView FindEquipmentView(RunController run, EquipmentInstance item)
+        {
+            foreach (EquipmentItemView view in run.BattleView.GetComponentsInChildren<EquipmentItemView>())
+                if (ReferenceEquals(view.Item, item)) return view;
+            throw new InvalidOperationException("RunVerification: No active UI for equipment " + item.Definition.displayName);
+        }
+
+        private static IEnumerator DispatchEquipmentPointer(RunController run, EquipmentInstance item,
+            PointerEventData.InputButton button, int clickCount, BattleVerificationReport report, string operation)
+        {
+            yield return null;
+            yield return null;
+            EquipmentItemView view = FindEquipmentView(run, item);
+            Canvas.ForceUpdateCanvases();
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(null, view.transform.TransformPoint(((RectTransform)view.transform).rect.center));
+            var pointer = new PointerEventData(EventSystem.current) { position = point, button = button, clickCount = clickCount };
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(pointer, hits);
+            Require(hits.Count > 0 && (hits[0].gameObject == view.gameObject || hits[0].gameObject.transform.IsChildOf(view.transform)),
+                operation + ": equipment is blocked at its real click point.");
+            report.inputDiagnostics.Add("UI equipment raycast + pointer enter/click handler dispatch: " + operation + ", physicalMouseInjected=false");
+            ExecuteEvents.Execute(view.gameObject, pointer, ExecuteEvents.pointerEnterHandler);
+            ExecuteEvents.Execute(view.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+            yield return null;
+        }
+
+        private static IEnumerator VerifyRecruitmentHover(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            // Victory/resume can activate this panel in the current frame. Canvas
+            // raycast depths require real render/rebuild frames, as with DispatchButton.
+            int openedFrame = Time.frameCount;
+            yield return null;
+            yield return null;
+            Require(Time.frameCount > openedFrame, "Recruitment hover verification did not advance a real frame.");
+            Button[] choices = ReadField<Button[]>(run.View, "recruitChoices");
+            Image[] portraits = ReadField<Image[]>(run.View, "recruitPortraits");
+            BookTooltipView tooltip = ReadField<BookTooltipView>(run.View, "recruitTooltip");
+            Require(choices.Length == 3 && portraits.Length == 3 && tooltip != null,
+                "Recruitment card-only UI or dedicated tooltip is unbound.");
+            // Establish a pointer-out state explicitly; a stationary physical cursor may
+            // already be over a newly opened card before this fixture dispatches events.
+            foreach (Button choice in choices)
+                ExecuteEvents.Execute(choice.gameObject, new PointerEventData(EventSystem.current), ExecuteEvents.pointerExitHandler);
+            Require(!tooltip.IsVisible, "Pointer-out recruitment UI exposes candidate details.");
+            string party = JsonUtility.ToJson(run.CaptureParty());
+            string rewards = JsonUtility.ToJson(run.Progress.rewards);
+            RectTransform tooltipPanel = ReadField<RectTransform>(tooltip, "panel");
+            foreach (Graphic graphic in tooltipPanel.GetComponentsInChildren<Graphic>(true))
+                Require(!graphic.raycastTarget, "Recruitment hover details block UI raycasts.");
+            CanvasGroup group = tooltipPanel.GetComponent<CanvasGroup>();
+            Require(group != null && !group.blocksRaycasts && !group.interactable, "Recruitment tooltip is interactive.");
+            for (int i = 0; i < choices.Length; i++)
+            {
+                AllyDefinition definition = run.Chapter.FindAlly(run.Progress.rewards.recruitOptions[i]);
+                Require(choices[i].image.sprite == null && choices[i].image.type == Image.Type.Simple && choices[i].image.color == Color.white &&
+                    portraits[i].enabled && portraits[i].sprite == definition.portrait, "Recruitment card is not an opaque white rectangle with its candidate portrait.");
+                foreach (Text text in choices[i].GetComponentsInChildren<Text>(true))
+                    Require(!text.gameObject.activeInHierarchy || string.IsNullOrEmpty(text.text), "Recruitment card displays details before hovering.");
+                RecruitCardTooltipTarget target = choices[i].GetComponent<RecruitCardTooltipTarget>();
+                Require(target != null, "Recruitment card has no real hover event component.");
+                Canvas.ForceUpdateCanvases();
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, choices[i].transform.TransformPoint(((RectTransform)choices[i].transform).rect.center));
+                var pointer = new PointerEventData(EventSystem.current) { position = point };
+                VerifyButtonRaycast(choices[i], report, "Recruitment hover: card " + i);
+                ExecuteEvents.Execute(choices[i].gameObject, pointer, ExecuteEvents.pointerEnterHandler);
+                var preview = new BattleUnitState(definition);
+                Text body = ReadField<Text>(tooltip, "bodyText");
+                Require(tooltip.IsVisible && !tooltip.IsPinned && ReferenceEquals(tooltip.Source, target) && tooltip.Title == definition.name &&
+                    body.text.Contains("初始生命 " + preview.MaxHealth) && body.text.Contains("初始护盾 " + preview.MaxArmor) &&
+                    body.text.Contains("攻击 " + preview.Attack) && body.text.Contains("防御 " + preview.Defense) &&
+                    body.text.Contains("辅助 " + preview.Support) && body.text.Contains("射程 " + preview.AttackRange) &&
+                    body.text.Contains(definition.frontTop.name) && body.text.Contains(definition.frontBottom.name) &&
+                    body.text.Contains(definition.back.name) && body.text.Contains("技能：空槽"),
+                    "Hover did not show the selected template's actual starting stats, professions, range and empty skill.");
+                foreach (EquipmentDefinition item in definition.startingEquipment)
+                    if (item != null) Require(body.text.Contains(item.displayName), "Recruit tooltip omitted starting equipment.");
+                Require(JsonUtility.ToJson(run.CaptureParty()) == party && JsonUtility.ToJson(run.Progress.rewards) == rewards,
+                    "Hover inspection changed the party, candidates or reward state.");
+                VerifyButtonRaycast(choices[i], report, "Recruitment hover: tooltip leaves card clickable " + i);
+                if (i == 0) yield return Capture(report, reportPath, "CardSlots-recruit-hover");
+                ExecuteEvents.Execute(choices[i].gameObject, pointer, ExecuteEvents.pointerExitHandler);
+                Require(!tooltip.IsVisible, "Pointer exit left recruitment details visible.");
+            }
+            // Disable cleanup is the same path used when a candidate is recruited.
+            var lastPointer = new PointerEventData(EventSystem.current) { position = Vector2.zero };
+            ExecuteEvents.Execute(choices[0].gameObject, lastPointer, ExecuteEvents.pointerEnterHandler);
+            choices[0].gameObject.SetActive(false);
+            Require(!tooltip.IsVisible, "A disabled recruit card retained its hover details.");
+            choices[0].gameObject.SetActive(true);
+            run.View.Refresh();
+            yield return null;
+            yield return null;
+            VerifyButtonRaycast(choices[0], report, "Recruitment hover: re-enabled card remains clickable");
+            report.checks.Add("Recruitment shows only three white portrait cards; real enter/exit handlers show accurate nonblocking candidate details, hover changes no state, disable and selection transitions close the tooltip");
+        }
+
+        private static void VerifyEncounter(RunController run)
+        {
+            RunMapNode node = run.CurrentNode;
+            Require(run.Battle.Enemies.Count == node.enemySpawns.Count, "Prepared encounter does not match saved enemy count.");
+            for (int i = 0; i < node.enemySpawns.Count; i++)
+            {
+                int pressure = node.enemySpawns[i].pressure;
+                BattleUnitState enemy = run.Battle.Enemies[i];
+                Require(enemy.UsesPressureBehavior && enemy.MaxHealth == pressure * 18 && enemy.CurrentHealth == enemy.MaxHealth &&
+                    enemy.CurrentArmor == 0 && enemy.Attack == pressure * 3 && enemy.Defense == pressure * 3 && enemy.NextIntentAmount == pressure * 3,
+                    "Prepared pressure enemy has incorrect HP/attack/defense/opening shield/intent.");
+            }
+        }
+
+        private static IEnumerator VerifyPressureEnemyTurn(RunController run, BattleVerificationReport report)
+        {
+            BattleController battle = run.Battle;
+            BattleUnitState ally = battle.Allies[0];
+            bool sawAttack = false;
+            bool sawDefense = false;
+            for (int turn = 0; turn < 64 && !(sawAttack && sawDefense); turn++)
+            {
+                // A resource fixture keeps the weighted-action checks independent of balance.
+                // Resume immediately afterwards restores the untouched preparation checkpoint.
+                ally.RestorePersistentState(ally.MaxHealth, ally.MaxArmor, false, false, ally.EquippedSkill);
+                int before = ally.CurrentHealth + ally.CurrentArmor;
+                int expectedDamage = 0;
+                var expectedArmor = new Dictionary<BattleUnitState, int>();
+                foreach (BattleUnitState enemy in battle.Enemies)
+                {
+                    int amount = enemy.NextIntentAmount;
+                    bool attacks = enemy.NextIntentKind == EnemyIntentKind.Attack;
+                    sawAttack |= attacks; sawDefense |= !attacks;
+                    if (attacks) expectedDamage += amount;
+                    expectedArmor.Add(enemy, attacks ? 0 : amount);
+                    enemy.GainArmor(10000);
+                    Require(enemy.CurrentArmor >= 10000, "Enemy shield fixture was capped.");
+                }
+                battle.EndPlayerTurn();
+                float deadline = Time.realtimeSinceStartup + 8f;
+                while (battle.Phase != BattlePhase.PlayerTurn)
+                {
+                    Require(Time.realtimeSinceStartup < deadline, "Pressure enemy action timed out.");
+                    yield return null;
+                }
+                Require(before - ally.CurrentHealth - ally.CurrentArmor == expectedDamage, "Enemy execution differed from its announced attack intent.");
+                foreach (KeyValuePair<BattleUnitState, int> expected in expectedArmor)
+                    Require(expected.Key.CurrentArmor == expected.Value, "Old shield was not cleared at the next enemy-turn start, or defense did not apply its announced shield.");
+            }
+            Require(sawAttack && sawDefense, "Deterministic enemy fixture did not exercise both attack and defense.");
+            report.checks.Add("Real enemy coroutine executes announced attack/defend intent; uncapped shields persist until next enemy-turn start, then clear before new defense");
         }
 
         private static IEnumerator VerifyBattleActionUi(RunController run, BattleVerificationReport report)
         {
             BattleController battle = run.Battle;
             Button rotate = ReadField<Button>(run.BattleView, "rotateButton");
-            report.warnings.Add("Battle action UI fixtures use independent fresh runs, equip authored shield_2/shield_1 and a distinct recipient skill during preparation, and remove recipient shields with armor-only damage. No asset is changed; the main suite then starts another fresh run. Card/button listeners are dispatched after real raycasts, without OS or virtual mouse injection.");
+            report.warnings.Add("Battle action UI fixtures reach four members through real 4/8/16 recruitment in isolated fresh runs, then equip authored shield_2/shield_1 and a distinct recipient skill during preparation, and remove recipient shields with armor-only damage. No asset is changed; the main suite then starts another fresh run. Card/button listeners are dispatched after real raycasts, without OS or virtual mouse injection.");
 
-            run.StartNewRun(271);
-            yield return EnterNextViaButton(run, report);
+            yield return PrepareActionFixture(run, 271, report);
             Require(battle.Allies.Count >= 3, "Battle action UI fixture requires the authored third ally.");
             BattleUnitState actor = battle.Allies[2];
             Require(actor.EquippedSkill == null && !actor.IsBack && !actor.IsRotated,
@@ -340,8 +1141,7 @@ namespace CardCards.Validation
                 "Default third ally rotation did not settle its planned damage, spend exactly 1 AP and change form.");
             report.checks.Add("Real card/button dispatch: default third ally first rotation selects every planned target, damages the first enemy's HP+shield by the snapshot amount, spends 1 AP and changes form (no mouse injection)");
 
-            run.StartNewRun(272);
-            yield return EnterNextViaButton(run, report);
+            yield return PrepareActionFixture(run, 272, report);
             actor = battle.Allies[2];
             BattleUnitState recipient = battle.Allies[0];
             SkillDefinition single = run.Chapter.FindSkill("shield_2");
@@ -375,8 +1175,7 @@ namespace CardCards.Validation
             RequireActorPage(run, actor, recipient, "second rotation completed");
             report.checks.Add("Real card/button dispatch: A with shield_2 selects B, applies snapshot shield, keeps SelectedAlly/left page/skill slot/highlight on A, and the next rotation still changes A without reselecting it");
 
-            run.StartNewRun(273);
-            yield return EnterNextViaButton(run, report);
+            yield return PrepareActionFixture(run, 273, report);
             actor = battle.Allies[2];
             recipient = battle.Allies[0];
             BattleUnitState secondRecipient = battle.Allies[1];
@@ -424,10 +1223,9 @@ namespace CardCards.Validation
 
             // Reduced reproduction of the inspected player save: retain the authored third ally's
             // sword/armor and upright front, equip melee_3 legally, and retain three living allies.
-            // This fresh first encounter is isolated from the player's actual fourth-battle save.
-            report.warnings.Add("Saved-configuration UI regression recreates draft_ally_3 upright with its authored IronSword/LeatherArmor and melee_3, with the first ally defeated and three survivors. It uses a fresh first encounter as a reduced reproduction, not the player's fourth encounter or save files.");
-            run.StartNewRun(274);
-            yield return EnterNextViaButton(run, report);
+            // This encounter after earned recruitment is isolated from all player save files.
+            report.warnings.Add("Saved-configuration UI regression recreates draft_ally_3 upright with its authored IronSword/LeatherArmor and melee_3, with the first ally defeated and three survivors. It uses an encounter after the third recruitment as a reduced reproduction, not a player save file.");
+            yield return PrepareActionFixture(run, 274, report);
             actor = battle.Allies[2];
             SkillDefinition twinStrike = run.Chapter.FindSkill("melee_3");
             Require(actor.SourceDefinition.contentId == "draft_ally_3" && !actor.IsBack && !actor.IsRotated &&
@@ -500,6 +1298,50 @@ namespace CardCards.Validation
                 "Saved-config rotation completed without actual damage or lost the caster's information page.");
             RequireSkillSlot(run, actor, "saved-config melee_3 rotation completed");
             report.checks.Add("Real-save reduced UI reproduction: third ally with sword+armor/melee_3 and three survivors; first enemy click waits without damage/AP/form changes, separate skill group may reuse it, duplicate pair target is rejected, final distinct target settles snapshot damage and one rotation/AP spend (real card/button dispatch; no mouse injection)");
+        }
+
+        private static IEnumerator PrepareActionFixture(RunController run, int firstSeed, BattleVerificationReport report)
+        {
+            // No party injection: every fixture earns members through the same victories,
+            // required recruit choices and reward continuation exposed to the player.
+            for (int attempt = 0; attempt < 32; attempt++)
+            {
+                run.StartNewRun(firstSeed + attempt);
+                bool retry = false;
+                while (run.Progress.completedNodeIds.Count < 16)
+                {
+                    EnterNext(run);
+                    run.Battle.StartBattle();
+                    WinBattle(run.Battle);
+                    if (run.Progress.rewards.recruitRequired)
+                    {
+                        int choice = run.Progress.completedNodeIds.Count == 8
+                            ? run.Progress.rewards.recruitOptions.IndexOf("draft_ally_3") : 0;
+                        if (choice < 0) { retry = true; break; }
+                        Require(run.ClaimRecruit(choice), "Action fixture could not claim its earned recruit.");
+                    }
+                    run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                    yield return null;
+                }
+                if (retry) { yield return null; continue; }
+                Require(run.Battle.Allies.Count == 4 && run.Battle.Allies[2].SourceDefinition.contentId == "draft_ally_3",
+                    "Action fixture did not reach the required third-member template through recruitment.");
+                while (run.Progress.stage == RunStage.Map)
+                {
+                    List<RunMapNode> choices = run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId);
+                    RunMapNode suitable = choices.Find(node => node.enemySpawns.Count >= 2);
+                    if (suitable != null)
+                    {
+                        Require(run.EnterNode(suitable.id), "Action fixture could not enter a multi-enemy encounter.");
+                        yield return null;
+                        yield break;
+                    }
+                    EnterNext(run); run.Battle.StartBattle(); WinBattle(run.Battle);
+                    run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                }
+                yield return null;
+            }
+            throw new InvalidOperationException("RunVerification: Could not reach a suitable earned-party action fixture.");
         }
 
         private static void RequirePendingRotationUnchanged(RunController run, BattleUnitState actor, int actionPoints,
@@ -699,7 +1541,8 @@ namespace CardCards.Validation
         private static int FindUsableFirstRewardSeed(RunController run)
         {
             var equipment = new List<string>();
-            foreach (EquipmentDefinition item in run.Chapter.rewardEquipment) if (item != null) equipment.Add(item.contentId);
+            foreach (EquipmentDefinition item in run.Chapter.rewardEquipment)
+                if (item != null && (int)item.rarity + 1 == run.Chapter.rewardTiers[0]) equipment.Add(item.contentId);
             var skills = new List<RunSkillRewardEntry>();
             foreach (SkillDefinition skill in run.Chapter.skills)
             {
@@ -712,7 +1555,7 @@ namespace CardCards.Validation
             {
                 RunRewardState rewards = RunRewardService.Generate(new RunRandom(seed), equipment, skills);
                 foreach (string id in rewards.skillOptions)
-                    for (int i = 0; i < run.Battle.Allies.Count - 1; i++)
+                    for (int i = 0; i < run.Battle.Allies.Count; i++)
                         if (run.Battle.Allies[i].CanEquipSkill(run.Chapter.FindSkill(id), out _)) return seed;
             }
             throw new InvalidOperationException("No first reward seed supplies an authored skill usable by a fixture survivor.");
@@ -725,8 +1568,7 @@ namespace CardCards.Validation
                 EquipmentDefinition item = run.Chapter.FindEquipment(run.Progress.rewards.equipmentOptions[index]);
                 if (item == null) continue;
                 var candidate = new EquipmentInstance(item);
-                if (run.Battle.Backpack.TryFindSpace(candidate, false, out _, out _) ||
-                    item.canRotate && run.Battle.Backpack.TryFindSpace(candidate, true, out _, out _)) return index;
+                if (run.Battle.Backpack.TryFindSpace(candidate, false, out _, out _)) return index;
             }
             return -1;
         }

@@ -12,6 +12,9 @@ namespace CardCards.Run
         [Tooltip("内容数值尚待策划审查；此配置用于原型和验证，不代表平衡定稿。")]
         public bool contentApproved;
         public BattleDefinition partyTemplate;
+        [Min(1)] public int initialPartySize = 1;
+        public string initialAllyId = "draft_ally_1";
+        public bool usePressureEncounters;
         public EquipmentDefinition[] rewardEquipment = Array.Empty<EquipmentDefinition>();
         public SkillDefinition[] skills = Array.Empty<SkillDefinition>();
         public RunEncounterDefinition[] encounters = Array.Empty<RunEncounterDefinition>();
@@ -20,6 +23,12 @@ namespace CardCards.Run
         public RunEncounterDefinition EncounterFor(RunMapNode node)
         {
             if (node == null) return null;
+            if (usePressureEncounters)
+            {
+                EnemyDefinition visual = partyTemplate != null && partyTemplate.enemies != null && partyTemplate.enemies.Length > 0
+                    ? partyTemplate.enemies[0] : null;
+                return RunEncounterGenerator.CreateEncounter(node, visual);
+            }
             RunEncounterDefinition fallback = null;
             foreach (RunEncounterDefinition encounter in encounters)
             {

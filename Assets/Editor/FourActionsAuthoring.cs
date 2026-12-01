@@ -118,8 +118,8 @@ namespace CardCards.EditorTools
                 gear = ScriptableObject.CreateInstance<EquipmentDefinition>();
                 AssetDatabase.CreateAsset(gear, path);
             }
-            gear.displayName = name; gear.kind = kind; gear.width = width; gear.height = height;
-            gear.canRotate = true; gear.top = top; gear.bottom = bottom; gear.description = description;
+            gear.displayName = name; gear.kind = kind; gear.width = 1; gear.height = 1;
+            gear.canRotate = false; gear.top = top; gear.bottom = bottom; gear.description = description;
             EditorUtility.SetDirty(gear);
             return gear;
         }
@@ -132,7 +132,7 @@ namespace CardCards.EditorTools
             CharacterCardView view = root.gameObject.AddComponent<CharacterCardView>();
             RectTransform visual = Rect("CardVisual", root, 0, 0, 134, 214);
             Image border = Image("SelectionBorder", visual, 0, 0, 138, 218, Gold);
-            Image body = Image("CardBackground", visual, 0, 0, 132, 212, new Color(.12f, .21f, .30f));
+            Image body = Image("CardBackground", visual, 0, 0, 132, 212, Color.white);
             Image("PortraitFrame", visual, 0, 0, 94, 70, new Color(.15f, .20f, .26f));
             Image("Blade", visual, 0, 0, 5, 44, new Color(.55f, .61f, .66f));
             Image("Hilt", visual, 0, -13, 25, 4, Gold);
@@ -211,9 +211,9 @@ namespace CardCards.EditorTools
             Text characterDetails = Text("CharacterDetails", characterPage, "选择我方角色", 0, 52, 596, 140, 14, null, TextAnchor.UpperLeft);
             Text itemDetails = Text("ItemDetails", itemPage, "选择物品查看详情", 0, 0, 596, 242, 14, null, TextAnchor.UpperLeft);
             Text enemyDetails = Text("EnemyDetails", enemyPage, "选择敌人查看详情", 0, 0, 596, 242, 17, null, TextAnchor.UpperLeft);
-            Text("HandheldLabel", characterPage, "手持  2×1", -205, -30, 150, 22, 13, Muted);
-            Text("WornLabel", characterPage, "身着  2×1", -55, -30, 150, 22, 13, Muted);
-            Text("AccessoryLabel", characterPage, "佩戴  2×2", 115, -30, 150, 22, 13, Muted);
+            Text("HandheldLabel", characterPage, "手持 · 一件", -205, -30, 150, 22, 13, Muted);
+            Text("WornLabel", characterPage, "身着 · 一件", -55, -30, 150, 22, 13, Muted);
+            Text("AccessoryLabel", characterPage, "佩戴 · 一件", 115, -30, 150, 22, 13, Muted);
             InventoryGridView hand = Grid("HandheldGrid", characterPage, -205, -70, 85, 40);
             InventoryGridView worn = Grid("WornGrid", characterPage, -55, -70, 85, 40);
             InventoryGridView accessory = Grid("AccessoryGrid", characterPage, 115, -82, 85, 85);
@@ -227,7 +227,7 @@ namespace CardCards.EditorTools
             Text("BackpackTitle", backpackPanel, "共享背包", 0, 118, 355, 28, 20, Gold);
             Text("BackpackHint", backpackPanel, "单击查看 · 拖动放置 · 双击穿脱", 0, 84, 368, 26, 13, Muted);
             InventoryGridView backpack = Grid("BackpackGrid", backpackPanel, 0, -8, 355, 130);
-            Text("BackpackControls", backpackPanel, "右键 / R：转向\n战斗中需进入整顿才能换装", 0, -108, 368, 52, 13, Muted);
+            Text("BackpackControls", backpackPanel, "每件装备占一格 · 双击穿脱 / 拖动换装\n战斗中需进入整顿才能换装", 0, -108, 368, 52, 13, Muted);
             Text instruction = Text("Instruction", canvasRect, "", 0, -346, 1220, 22, 13, Gold);
             // A dedicated non-raycasting overlay keeps drag previews above every panel.
             RectTransform drag = Rect("DragLayer", canvasRect, 0, 0, 1280, 720);

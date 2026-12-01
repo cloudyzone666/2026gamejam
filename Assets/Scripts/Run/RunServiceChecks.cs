@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CardCards.Battle;
 using UnityEngine;
 
 namespace CardCards.Run
@@ -12,24 +13,57 @@ namespace CardCards.Run
         public static void RunAll()
         {
             CheckMaps();
+            CheckPressureBehavior();
             CheckRewards();
             CheckSaves();
         }
 
         private static void CheckMaps()
         {
+            var preferenceCounts = new int[3];
             for (int width = 1; width <= 4; width++)
             {
                 for (int seed = -8; seed < 120; seed++)
                 {
-                    RunMap map = RunMapGenerator.Generate(seed, width);
+                    RunMap map = RunMapGenerator.Generate(seed, width, 24, 8);
                     Require(map.TryValidate(out string error), "地图校验：" + error);
-                    Require(JsonUtility.ToJson(map) == JsonUtility.ToJson(RunMapGenerator.Generate(seed, width)), "相同种子生成不同地图。");
-                    foreach (RunMapNode root in map.GetAvailableNodes(string.Empty)) CheckPathLength(map, root, 1);
+                    Require(JsonUtility.ToJson(map) == JsonUtility.ToJson(RunMapGenerator.Generate(seed, width, 24, 8)), "相同种子生成不同地图或敌人。");
+                    int bosses = 0;
+                    foreach (RunMapNode node in map.nodes)
+                    {
+                        Require(node.isBoss == ((node.layer + 1) % 8 == 0), "Boss 不在第 8/16/24 层。");
+                        if (node.isBoss) bosses++;
+                        int budget = PressureForBattle(node.layer + 1);
+                        Require(node.enemySpawns != null && node.enemySpawns.Count >= 1 && node.enemySpawns.Count <= Math.Min(4, budget), "敌人数超过压力约束。");
+                        int sum = 0;
+                        foreach (RunEnemySpawnSnapshot spawn in node.enemySpawns)
+                        {
+                            Require(spawn.pressure > 0 && spawn.behaviorIndex >= 0 && spawn.behaviorIndex <= 2, "敌人压力或偏好无效。");
+                            sum += spawn.pressure;
+                            preferenceCounts[spawn.behaviorIndex]++;
+                        }
+                        Require(sum == budget && RunEncounterGenerator.PressureForBattle(node.layer + 1) == budget, "敌人压力总和与策划表不一致。");
+                    }
+                    Require(bosses == 3, "24 战地图没有恰好三个 Boss 节点。");
+                    RunMapNode current = null;
+                    for (int fight = 0; fight < 24; fight++)
+                    {
+                        List<RunMapNode> choices = map.GetAvailableNodes(current == null ? null : current.id);
+                        Require(choices.Count > 0, "路线在 24 战前中断。");
+                        current = choices[(seed & int.MaxValue) % choices.Count];
+                        Require(current.layer == fight, "路线跳过了战斗层。");
+                    }
+                    Require(map.GetAvailableNodes(current.id).Count == 0, "24 战后仍有下一场。");
                 }
             }
-            RunMap broken = RunMapGenerator.Generate(12);
-            broken.nodes[0].nextIds[0] = "boss";
+            int totalEnemies = preferenceCounts[0] + preferenceCounts[1] + preferenceCounts[2];
+            foreach (int count in preferenceCounts)
+                Require(Mathf.Abs(count / (float)totalEnemies - 1f / 3f) < 0.025f, "三种敌人偏好生成概率不均等。");
+            RunMap invalidPressure = RunMapGenerator.Generate(12, 3, 24, 8);
+            invalidPressure.nodes[0].enemySpawns[0].pressure++;
+            Require(!invalidPressure.TryValidate(out _), "超出总压力的敌人存档未被拒绝。");
+            RunMap broken = RunMapGenerator.Generate(12, 3, 24, 8);
+            broken.nodes[0].nextIds[0] = broken.nodes[broken.nodes.Count - 1].id;
             Require(!broken.TryValidate(out _), "跳过战斗层的地图未被拒绝。");
             var random = new RunRandom(34);
             random.NextUInt();
@@ -37,14 +71,41 @@ namespace CardCards.Run
             for (int i = 0; i < 32; i++) Require(random.NextUInt() == restored.NextUInt(), "随机进度恢复后序列改变。");
         }
 
-        private static void CheckPathLength(RunMap map, RunMapNode node, int fightCount)
+        private static int PressureForBattle(int fight)
         {
-            if (node.isBoss)
+            int[] expected = { 1, 1, 1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
+            return expected[fight - 1];
+        }
+
+        private static void CheckPressureBehavior()
+        {
+            for (int preference = 0; preference < 3; preference++)
             {
-                Require(fightCount == 8, "通关路线未恰好经过 8 场战斗。");
-                return;
+                var definition = new EnemyDefinition
+                {
+                    name = "Pressure fixture", usePressureBehavior = true, pressure = 7,
+                    maxHealth = 126, maxArmor = 0, attackRange = 4, intentSeed = 440 + preference,
+                    behaviorPreference = (EnemyBehaviorPreference)preference
+                };
+                var enemy = new BattleUnitState(definition);
+                var identical = new BattleUnitState(definition);
+                Require(enemy.CurrentHealth == 126 && enemy.CurrentArmor == 0 && enemy.Attack == 21 && enemy.Defense == 21, "压力属性或开场护盾错误。");
+                enemy.GainArmor(10000);
+                enemy.GainArmor(10000);
+                Require(enemy.CurrentArmor == 20000, "压力敌人护盾被上限夹取。");
+                enemy.ClearTemporaryEnemyArmor();
+                Require(enemy.CurrentArmor == 0, "临时护盾未清除。");
+                int attacks = 0;
+                for (int i = 0; i < 12000; i++)
+                {
+                    Require(enemy.NextIntentKind == identical.NextIntentKind && enemy.NextIntentAmount == 21 &&
+                        enemy.NextIntentDescription == identical.NextIntentDescription, "敌人意图种子或展示数值不一致。");
+                    if (enemy.NextIntentKind == EnemyIntentKind.Attack) attacks++;
+                    enemy.AdvanceIntent(); identical.AdvanceIntent();
+                }
+                float expected = preference == 0 ? 2f / 3f : preference == 1 ? 1f / 3f : 0.5f;
+                Require(Mathf.Abs(attacks / 12000f - expected) < 0.025f, "攻击防御概率偏离已确认权重。");
             }
-            foreach (RunMapNode next in map.GetAvailableNodes(node.id)) CheckPathLength(map, next, fightCount + 1);
         }
 
         private static void CheckRewards()
@@ -64,6 +125,14 @@ namespace CardCards.Run
             Require(first.TryResolveSkill(null, out _) && first.IsComplete && string.IsNullOrEmpty(first.chosenSkillId), "独立跳过技能奖励失败。");
             RunRewardState small = RunRewardService.Generate(new RunRandom(10), new[] { "only" }, new[] { skills[0] });
             Require(small.equipmentOptions.Count == 1 && small.skillOptions.Count == 1, "小奖励池未返回现有候选。");
+            var recruitment = new RunRewardState
+            {
+                recruitRequired = true, recruitOptions = new List<string> { "a", "b", "c" }
+            };
+            Require(!recruitment.IsRecruitmentComplete && !recruitment.TryResolveRecruit(null, out _) &&
+                !recruitment.TryResolveRecruit("absent", out _), "必选招募可跳过或选择池外角色。");
+            Require(recruitment.TryResolveRecruit("a", out _) && recruitment.IsRecruitmentComplete &&
+                !recruitment.TryResolveRecruit("b", out _), "招募无法选择或能重复兑现。");
             // Deliberately unbalanced content counts: category probability must
             // remain stable even when one profession has many more definitions.
             var weightedPool = new List<RunSkillRewardEntry>(skills);

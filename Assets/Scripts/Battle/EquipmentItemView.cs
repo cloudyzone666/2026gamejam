@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace CardCards.Battle
@@ -12,11 +11,11 @@ namespace CardCards.Battle
         private InventoryGridView source;
         private EquipmentInstance item;
         private Image background;
+        private Image icon;
         private Text label;
         private Outline outline;
         private RectTransform ghost;
         private CanvasGroup sourceGroup;
-        private bool previewRotated;
         private bool dragging;
         private float suppressClickUntil;
         private Vector2 pointerPosition;
@@ -27,8 +26,6 @@ namespace CardCards.Battle
         private bool validPlacement;
         private string placementError;
         private Vector2 grabOffset;
-        private int grabbedCellX;
-        private int grabbedCellY;
 
         public EquipmentInstance Item => item;
         public InventoryGridView Source => source;
@@ -39,9 +36,10 @@ namespace CardCards.Battle
             source = grid;
             item = equipment;
             background = image;
+            icon = BattleUiFactory.Image("Icon", transform, Color.white);
             label = BattleUiFactory.Text("Label", transform, BattleView.GetInterfaceFont(), 14);
             label.color = new Color(0.23f, 0.16f, 0.12f, 1f);
-            BattleUiFactory.Stretch(label.rectTransform, 4f);
+            RefreshAppearance(icon, label, item.Definition);
             outline = gameObject.AddComponent<Outline>();
             outline.effectColor = new Color(0.46f, 0.22f, 0.12f, 1f);
             outline.effectDistance = new Vector2(2f, -2f);
@@ -55,27 +53,22 @@ namespace CardCards.Battle
             rect.anchoredPosition = new Vector2(x * source.CellStep.x, -y * source.CellStep.y);
             rect.sizeDelta = source.PlacementSize(item, item.Rotated);
             background.color = PaperColor(item.Definition.kind);
-            label.text = item.Definition.displayName + (item.Rotated && !source.IsEquipmentSlot ? " ↻" : "");
+            RefreshAppearance(icon, label, item.Definition);
             outline.enabled = ReferenceEquals(source.View.SelectedEquipment, this);
         }
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (dragging || Time.unscaledTime < suppressClickUntil) return;
+            if (dragging || Time.unscaledTime < suppressClickUntil || eventData.button != PointerEventData.InputButton.Left) return;
             source.View.SelectEquipment(this, false);
-            if (eventData.button == PointerEventData.InputButton.Right)
-            {
-                Rotate();
-                source.View.InfoPanel.InspectItem(item);
-            }
-            else if (eventData.button == PointerEventData.InputButton.Left && eventData.clickCount == 2)
+            if (eventData.clickCount == 2)
             {
                 string error;
                 BattleUnitState recipient = source.View.InfoPanel.InspectedAlly;
                 if (!source.View.Controller.TryAutoMoveEquipment(item, source.Grid, recipient, out error))
                     source.View.ShowHint(error);
             }
-            else if (eventData.button == PointerEventData.InputButton.Left)
+            else
             {
                 source.View.InfoPanel.InspectItem(item);
             }
@@ -99,14 +92,11 @@ namespace CardCards.Battle
             if (eventData.button != PointerEventData.InputButton.Left || source == null || item == null
                 || !source.View.Controller.CanModifyEquipment || !source.View.BeginEquipmentDrag(this)) return;
             dragging = true;
-            previewRotated = item.Rotated;
             Vector2 pressLocal;
             RectTransform ownRect = (RectTransform)transform;
             RectTransformUtility.ScreenPointToLocalPointInRectangle(ownRect, eventData.pressPosition,
                 eventData.pressEventCamera, out pressLocal);
             grabOffset = new Vector2(pressLocal.x - ownRect.rect.xMin, ownRect.rect.yMax - pressLocal.y);
-            grabbedCellX = source.IsEquipmentSlot ? 0 : Mathf.Clamp(Mathf.FloorToInt(grabOffset.x / source.CellStep.x), 0, item.Width - 1);
-            grabbedCellY = source.IsEquipmentSlot ? 0 : Mathf.Clamp(Mathf.FloorToInt(grabOffset.y / source.CellStep.y), 0, item.Height - 1);
             sourceGroup.alpha = 0.35f;
             Image ghostImage = BattleUiFactory.Image("EquipmentDragGhost", source.View.DragLayer, PaperColor(item.Definition.kind));
             ghost = ghostImage.rectTransform;
@@ -116,12 +106,12 @@ namespace CardCards.Battle
             group.blocksRaycasts = false;
             group.interactable = false;
             group.alpha = 0.85f;
+            Image ghostIcon = BattleUiFactory.Image("Icon", ghost, Color.white);
             Text ghostLabel = BattleUiFactory.Text("Label", ghost, BattleView.GetInterfaceFont(), 13);
             ghostLabel.color = new Color(0.23f, 0.16f, 0.12f, 1f);
-            ghostLabel.text = item.Definition.displayName;
-            BattleUiFactory.Stretch(ghostLabel.rectTransform, 2f);
+            RefreshAppearance(ghostIcon, ghostLabel, item.Definition);
             UpdateGhostSize();
-            source.View.ShowHint("拖动到绿框落位；红框不可放；右键 / R 转向。");
+            source.View.ShowHint("每件装备占一格；拖动到绿框落位，红框不可放。");
             OnDrag(eventData);
         }
 
@@ -145,16 +135,15 @@ namespace CardCards.Battle
             placementError = "未放入目标网格，物品保留原位。";
             if (hoveredGrid != null)
             {
-                hoveredX = hoveredGrid.IsEquipmentSlot ? 0 : hoveredX - grabbedCellX;
-                hoveredY = hoveredGrid.IsEquipmentSlot ? 0 : hoveredY - grabbedCellY;
+                if (hoveredGrid.IsEquipmentSlot) hoveredX = hoveredY = 0;
                 validPlacement = source.View.Controller.CanModifyEquipment
-                    && hoveredGrid.Grid.CanPlace(item, hoveredX, hoveredY, previewRotated, out placementError);
+                    && hoveredGrid.Grid.CanPlace(item, hoveredX, hoveredY, false, out placementError);
                 if (hoveredGrid.Grid.Owner != null && !hoveredGrid.Grid.Owner.IsAlive)
                 {
                     validPlacement = false;
                     placementError = "倒下的角色不能换装。";
                 }
-                hoveredGrid.ShowPreview(item, hoveredX, hoveredY, previewRotated, validPlacement);
+                hoveredGrid.ShowPreview(item, hoveredX, hoveredY, false, validPlacement);
             }
         }
 
@@ -165,7 +154,6 @@ namespace CardCards.Battle
             UpdateDragPreview();
             InventoryGridView destination = hoveredGrid;
             int x = hoveredX, y = hoveredY;
-            bool rotated = previewRotated;
             bool valid = validPlacement;
             string error = placementError;
             InventoryGridState originalGrid = source.Grid;
@@ -174,7 +162,7 @@ namespace CardCards.Battle
             CancelDrag();
             suppressClickUntil = Time.unscaledTime + 0.15f;
             if (destination == null || !valid) { view.ShowHint(error); return; }
-            if (!view.Controller.TryMoveEquipment(movingItem, originalGrid, destination.Grid, x, y, rotated, out error))
+            if (!view.Controller.TryMoveEquipment(movingItem, originalGrid, destination.Grid, x, y, false, out error))
                 view.ShowHint(error);
         }
 
@@ -192,39 +180,12 @@ namespace CardCards.Battle
             hoveredGrid = null;
         }
 
-        public void Rotate()
-        {
-            if (source == null || item == null) return;
-            if (!source.View.Controller.CanModifyEquipment)
-            {
-                source.View.ShowHint("当前只能查看；战前整备或进入整顿后可以换装。");
-                return;
-            }
-            if (dragging)
-            {
-                if (!item.Definition.canRotate) { source.View.ShowHint("该物品不可转向。"); return; }
-                previewRotated = !previewRotated;
-                UpdateGhostSize();
-                UpdateDragPreview();
-            }
-            else
-            {
-                string error;
-                if (!source.View.Controller.TryRotateEquipment(item, source.Grid, out error)) source.View.ShowHint(error);
-            }
-        }
-
         private void UpdateGhostSize()
         {
-            int width = previewRotated ? item.Definition.height : item.Definition.width;
-            int height = previewRotated ? item.Definition.width : item.Definition.height;
             if (ghost != null)
             {
-                // An equipped item occupies one slot, but returns to its actual footprint in the bag.
                 InventoryGridView bag = source.View.BackpackGrid;
-                ghost.sizeDelta = bag != null ? bag.ItemSize(width, height) : source.ItemSize(width, height);
-                grabbedCellX = Mathf.Clamp(grabbedCellX, 0, width - 1);
-                grabbedCellY = Mathf.Clamp(grabbedCellY, 0, height - 1);
+                ghost.sizeDelta = bag != null ? bag.PlacementSize(item, false) : source.PlacementSize(item, false);
                 grabOffset.x = Mathf.Clamp(grabOffset.x, 0f, ghost.sizeDelta.x - 1f);
                 grabOffset.y = Mathf.Clamp(grabOffset.y, 0f, ghost.sizeDelta.y - 1f);
             }
@@ -234,8 +195,26 @@ namespace CardCards.Battle
         {
             if (source == null || item == null) return;
             if (outline != null) outline.enabled = ReferenceEquals(source.View.SelectedEquipment, this);
-            bool rotateMouse = dragging && Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame;
-            if (rotateMouse) Rotate();
+        }
+
+        private static void RefreshAppearance(Image iconImage, Text nameLabel, EquipmentDefinition definition)
+        {
+            bool hasIcon = definition.icon != null;
+            iconImage.sprite = definition.icon;
+            iconImage.enabled = hasIcon;
+            iconImage.type = Image.Type.Simple;
+            iconImage.preserveAspect = true;
+            iconImage.raycastTarget = false;
+            RectTransform iconRect = iconImage.rectTransform;
+            BattleUiFactory.Stretch(iconRect, 6f);
+
+            nameLabel.text = "?";
+            nameLabel.enabled = !hasIcon;
+            nameLabel.raycastTarget = false;
+            nameLabel.resizeTextForBestFit = false;
+            nameLabel.fontSize = 20;
+            nameLabel.alignment = TextAnchor.MiddleCenter;
+            BattleUiFactory.Stretch(nameLabel.rectTransform, 6f);
         }
 
         private static Color PaperColor(EquipmentSlotKind kind)

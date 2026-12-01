@@ -117,15 +117,12 @@ namespace CardCards.Battle
 
         public Vector2 ItemSize(int width, int height)
         {
-            return new Vector2(width * cellSize.x + (width - 1) * cellGap.x,
-                height * cellSize.y + (height - 1) * cellGap.y);
+            return cellSize;
         }
 
         public Vector2 PlacementSize(EquipmentInstance item, bool rotated)
         {
-            if (IsEquipmentSlot) return cellSize;
-            return ItemSize(rotated ? item.Definition.height : item.Definition.width,
-                rotated ? item.Definition.width : item.Definition.height);
+            return cellSize;
         }
 
         public bool TryGetCell(Vector2 screenPoint, Camera camera, out int x, out int y)

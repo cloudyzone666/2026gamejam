@@ -306,7 +306,7 @@ namespace CardCards.Battle
             view.CommitCardReorder(draggedUnit, eventData.position);
         }
 
-        private void CancelDrag()
+        public void CancelDrag()
         {
             if (dragGhost != null) Destroy(dragGhost.gameObject);
             dragGhost = null;

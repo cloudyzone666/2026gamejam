@@ -81,10 +81,14 @@ namespace CardCards.Validation
             report.graphicsDevice = SystemInfo.graphicsDeviceType.ToString();
             report.screenWidth = Screen.width;
             report.screenHeight = Screen.height;
-            report.warnings.Add("Combat fixtures reduce enemy health, refill an ally for AI checks and force selected casualties; this verifies flow and persistence, not encounter balance or 30–40 minute pacing.");
-            RunServiceChecks.RunAll();
-            report.checks.Add("RunServiceChecks: 512 seeded 24-fight maps, pressure budgets, weighted AI intents, forced recruitment, distinct rewards, checksum/backup saves and checkpoints");
-            SkillRuleChecks.Run(report.checks);
+            bool terminalColdStart = Array.IndexOf(Environment.GetCommandLineArgs(), "-run-save-terminal-check") >= 0;
+            if (!terminalColdStart)
+            {
+                report.warnings.Add("Combat fixtures reduce enemy health, refill an ally for AI checks and force selected casualties; this verifies flow and persistence, not encounter balance or 30–40 minute pacing.");
+                RunServiceChecks.RunAll();
+                report.checks.Add("RunServiceChecks: 512 seeded 24-fight maps, pressure budgets, weighted AI intents, forced recruitment, distinct rewards, checksum/backup saves and checkpoints");
+                SkillRuleChecks.Run(report.checks);
+            }
 
             float timeout = Time.realtimeSinceStartup + 30f;
             RunController run;
@@ -108,6 +112,12 @@ namespace CardCards.Validation
             }
             Require(EventSystem.current != null && EventSystem.current.currentInputModule is InputSystemUIInputModule,
                 "Scene must use its existing New Input System UI module.");
+            if (terminalColdStart)
+            {
+                yield return SaveFeatureChecks.VerifyTerminalColdStart(run, report);
+                yield break;
+            }
+            yield return SaveFeatureChecks.Run(run, report, reportPath);
             Canvas canvas = run.BattleView.GetComponent<Canvas>();
             Require(canvas != null && run.BattleView.GetComponent<CanvasScaler>().referenceResolution == new Vector2(1280, 720),
                 "Battle Canvas and 1280x720 reference resolution are missing.");
@@ -137,8 +147,8 @@ namespace CardCards.Validation
                 Require(run.Progress.stage == RunStage.Map && run.View.MapVisible && battle.Allies.Count == 1 &&
                     battle.Allies[0].SourceDefinition.contentId == "draft_ally_1" && battle.Allies[0].EquippedSkill == null,
                     "New run must start with exactly one unnamed swordsman and an empty skill slot.");
-                Require(run.Progress.formatVersion == 2 && run.Progress.map.battleCount == 24 && run.Progress.map.stageLength == 8,
-                    "New run did not use the independent version-2 twenty-four-fight map.");
+                Require(run.Progress.formatVersion == 3 && run.Progress.map.battleCount == 24 && run.Progress.map.stageLength == 8,
+                    "New run did not use the independent version-3 twenty-four-fight map.");
                 string mapJson = JsonUtility.ToJson(run.Progress.map);
                 yield return Capture(report, reportPath, "PressureRun-01-map");
                 yield return CaptureBackground(canvas, background, report, reportPath);
@@ -324,13 +334,16 @@ namespace CardCards.Validation
                     if (battle.Phase == BattlePhase.PlayerTurn) battle.EndPlayerTurn();
                     yield return null;
                 }
-                Require(run.Progress.stage == RunStage.Lost && battle.Phase == BattlePhase.Defeat && !File.Exists(run.SavePath),
-                    "All-party defeat must end the run without victory revival and clear only the isolated save.");
+                Require(run.Progress.stage == RunStage.Lost && battle.Phase == BattlePhase.Defeat && File.Exists(run.SavePath) &&
+                    !run.HasPendingSave && !run.CanContinue,
+                    "All-party defeat must persist an uncontinuable terminal save without victory revival.");
                 yield return Capture(report, reportPath, "PressureRun-06-lost");
                 run.StartNewRun(109);
                 Require(run.Progress.stage == RunStage.Map && run.Progress.completedNodeIds.Count == 0 && battle.Allies.Count == 1 &&
                     battle.Allies[0].IsAlive && battle.Allies[0].EquippedSkill == null, "Restart did not reset to one living unnamed swordsman.");
-                report.checks.Add("Actual weighted enemy AI defeats the final one-HP member; defeat clears only the isolated save; restart restores exactly one living member and empty skill");
+                report.checks.Add("Actual weighted enemy AI defeats the final one-HP member; defeat persists an uncontinuable terminal save; restart restores exactly one living member and empty skill");
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "-run-save-terminal-prepare") >= 0)
+                    yield return SaveFeatureChecks.PrepareTerminalForColdStart(run, report);
             }
             finally { SetField(battle, "enemyActionDelay", previousDelay); }
         }
@@ -1640,7 +1653,7 @@ namespace CardCards.Validation
             finally { foreach (Graphic graphic in hidden) if (graphic != null) graphic.enabled = true; }
         }
 
-        private static IEnumerator Capture(BattleVerificationReport report, string reportPath, string name)
+        internal static IEnumerator Capture(BattleVerificationReport report, string reportPath, string name)
         {
             if (Application.isEditor || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             {

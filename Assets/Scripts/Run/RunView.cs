@@ -85,9 +85,10 @@ namespace CardCards.Run
             skipEquipment.onClick.AddListener(controller.SkipEquipment);
             skipSkill.onClick.AddListener(controller.SkipSkill);
             continueButton.onClick.AddListener(controller.ContinueAfterRewards);
-            newRunButton.onClick.AddListener(() => controller.StartNewRun());
+            newRunButton.onClick.AddListener(() => controller.SaveMenu.ConfirmNewRun());
             viewMapButton.onClick.AddListener(() =>
             {
+                if (controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Progress == null) return;
                 if (controller.Progress.stage == RunStage.Rewards) arrangingRewards = !arrangingRewards;
                 else inspectingMap = true;
                 Refresh();
@@ -111,7 +112,16 @@ namespace CardCards.Run
 
         public void Refresh()
         {
-            if (controller == null || controller.Progress == null) return;
+            if (controller == null) return;
+            if (controller.Progress == null)
+            {
+                mapPanel.SetActive(false);
+                rewardPanel.SetActive(false);
+                recruitPanel.SetActive(false);
+                endingPanel.SetActive(false);
+                detailsPanel.SetActive(false);
+                return;
+            }
             RunProgress progress = controller.Progress;
             bool map = progress.stage == RunStage.Map || inspectingMap;
             bool recruiting = progress.stage == RunStage.Rewards && progress.rewards != null && !progress.rewards.IsRecruitmentComplete;
@@ -235,7 +245,8 @@ namespace CardCards.Run
 
         public void PreviewRecruit(int index, UnityEngine.Object source, Vector2 position)
         {
-            if (!RecruitmentVisible || controller == null || controller.Progress == null || recruitTooltip == null) return;
+            if (!RecruitmentVisible || controller == null || controller.Progress == null || recruitTooltip == null ||
+                controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
             RunRewardState rewards = controller.Progress.rewards;
             if (controller.Progress.stage != RunStage.Rewards || rewards == null || rewards.IsRecruitmentComplete ||
                 index < 0 || index >= rewards.recruitOptions.Count) return;
@@ -272,6 +283,7 @@ namespace CardCards.Run
 
         private void SelectSkill(int index)
         {
+            if (controller == null || controller.Progress == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
             RunRewardState rewards = controller.Progress.rewards;
             if (rewards == null || rewards.skillResolved || index < 0 || index >= rewards.skillOptions.Count) return;
             selectedSkillId = rewards.skillOptions[index];
@@ -358,6 +370,19 @@ namespace CardCards.Run
 
         public void ResetSelection() { CloseRecruitPreview(); selectedSkillId = null; inspectingMap = false; arrangingRewards = false; if (detailsPanel != null) detailsPanel.SetActive(false); }
 
+        public void CloseTransientDetails()
+        {
+            if (detailsPanel != null) detailsPanel.SetActive(false);
+            CloseRecruitPreview();
+        }
+
+        public bool TryCloseTransientDetails()
+        {
+            bool visible = detailsPanel != null && detailsPanel.activeSelf || recruitTooltip != null && recruitTooltip.IsVisible;
+            CloseTransientDetails();
+            return visible;
+        }
+
         private void OnDisable() { CloseRecruitPreview(); }
 
         public void RefreshSkillSlot()
@@ -373,7 +398,7 @@ namespace CardCards.Run
 
         private void ShowEquippedSkill()
         {
-            if (lastInspected == null) return;
+            if (lastInspected == null || controller == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
             detailsText.text = $"{lastInspected.Name}\n攻击 {lastInspected.Attack}　防御 {lastInspected.Defense}　辅助 {lastInspected.Support}\n\n"
                 + (lastInspected.EquippedSkill == null ? "技能槽为空。\n战后可从技能奖励中选择并装配一个技能。" : DescribeSkill(lastInspected.EquippedSkill, true));
             detailsPanel.SetActive(true);

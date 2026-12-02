@@ -71,7 +71,7 @@ namespace CardCards.Battle
         private void Update()
         {
             if (!IsVisible) return;
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { Close(); return; }
+            // BattleView owns Escape priority so one press only dismisses one interaction.
             Mouse mouse = Mouse.current;
             if (mouse == null) return;
             Vector2 position = mouse.position.ReadValue();

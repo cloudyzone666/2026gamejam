@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace CardCards.Run
@@ -160,8 +161,11 @@ namespace CardCards.Run
     [Serializable]
     public sealed class RunProgress
     {
-        public const int CurrentFormatVersion = 2;
+        public const int CurrentFormatVersion = 3;
         public int formatVersion = CurrentFormatVersion;
+        public string runId = Guid.NewGuid().ToString("N");
+        public string savedAtUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        public double playedSeconds;
         public int seed;
         public uint randomState = 0x6D2B79F5u;
         public RunMap map;
@@ -176,6 +180,11 @@ namespace CardCards.Run
         {
             if (formatVersion != CurrentFormatVersion)
                 return Fail("存档版本不受支持：" + formatVersion + "。", out error);
+            if (!Guid.TryParseExact(runId, "N", out _) ||
+                !DateTime.TryParseExact(savedAtUtc, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+                    out DateTime savedAt) || savedAt.Kind != DateTimeKind.Utc ||
+                double.IsNaN(playedSeconds) || double.IsInfinity(playedSeconds) || playedSeconds < 0)
+                return Fail("存档的一局标识、UTC 保存时间或游玩时长无效。", out error);
             if (!Enum.IsDefined(typeof(RunStage), stage) || randomState == 0 || map == null || seed != map.seed ||
                 completedNodeIds == null || party == null)
                 return Fail("局内状态缺失或随机状态无效。", out error);

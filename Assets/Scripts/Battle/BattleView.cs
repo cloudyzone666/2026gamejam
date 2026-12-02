@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CardCards.Run;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -40,6 +41,7 @@ namespace CardCards.Battle
         private readonly Dictionary<BattleUnitState, CharacterCardView> allyCards = new Dictionary<BattleUnitState, CharacterCardView>();
         private readonly Dictionary<BattleUnitState, CharacterCardView> enemyCards = new Dictionary<BattleUnitState, CharacterCardView>();
         private BattleController controller;
+        private RunController runController;
         private bool buttonsBound;
         private bool configured;
         private EquipmentItemView activeEquipmentDrag;
@@ -57,11 +59,12 @@ namespace CardCards.Battle
         public CardFormationLayout AllyFormation { get; private set; }
         public CardFormationLayout EnemyFormation { get; private set; }
         public CardFormationSettings PresentationSettings => runtimePresentationSettings != null ? runtimePresentationSettings : cardFormationSettings;
-        public bool CanReorderCards => controller != null && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
+        public bool CanReorderCards => controller != null && !controller.IsSuspended && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
 
         public void Initialize(BattleController battleController)
         {
             controller = battleController;
+            runController = FindObjectOfType<RunController>(true);
             configured = HasRequiredReferences();
             if (!configured)
             {
@@ -116,13 +119,13 @@ namespace CardCards.Battle
             standbyButton.interactable = controller.CanBeginAction(BattleActionKind.Standby, out reason);
             rotateButton.interactable = controller.CanBeginAction(BattleActionKind.Rotate, out reason);
             flipButton.interactable = controller.CanBeginAction(BattleActionKind.Flip, out reason);
-            adjustButton.interactable = phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason);
+            adjustButton.interactable = !controller.IsSuspended && (phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason));
             SetButtonText(adjustButton, phase == BattlePhase.Reorganizing ? "退出\n0" : "调整\n1");
-            cancelButton.interactable = phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null);
-            endTurnButton.interactable = phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn;
+            cancelButton.interactable = !controller.IsSuspended && (phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null));
+            endTurnButton.interactable = !controller.IsSuspended && (phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn);
             SetButtonText(endTurnButton, phase == BattlePhase.Preparation ? "开始战斗" : "结束回合");
             resultPanel.SetActive(finished && !SuppressResultPanel);
-            restartButton.interactable = finished;
+            restartButton.interactable = finished && !controller.IsSuspended;
             if (finished) resultText.text = phase == BattlePhase.Victory ? "战斗胜利\n敌方已全部倒下" : "战斗失败\n我方已全部倒下";
             RefreshCards(controller.Allies, allyCards, allyContainer, false);
             RefreshCards(controller.Enemies, enemyCards, enemyContainer, true);
@@ -170,7 +173,7 @@ namespace CardCards.Battle
                 visibleCards.Add(card);
                 int distance = isEnemy && controller.SelectedAlly != null ? controller.GetDistance(controller.SelectedAlly, unit) : 0;
                 bool target = controller.Phase == BattlePhase.SelectingTarget && controller.CanTarget(unit);
-                card.Refresh(ReferenceEquals(unit, controller.SelectedAlly), target, true,
+                card.Refresh(ReferenceEquals(unit, controller.SelectedAlly), target, !controller.IsSuspended,
                     ReferenceEquals(unit, controller.ActiveEnemy), order, distance);
             }
             formation.SetCards(visibleCards);
@@ -219,18 +222,55 @@ namespace CardCards.Battle
         private void Update()
         {
             if (controller == null || infoPanel == null) return;
+            if (SaveMenuView.EscapeHandledThisFrame || controller.IsSuspended ||
+                runController != null && (runController.IsAtTitle || runController.IsPaused)) return;
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
             {
-                infoPanel.CloseTooltip();
+                if (CancelActiveDrag()) return;
+                if (runController != null && runController.View != null && runController.View.TryCloseTransientDetails()) return;
+                foreach (BookTooltipView tooltip in FindObjectsOfType<BookTooltipView>(true))
+                {
+                    if (!tooltip.IsVisible || !tooltip.gameObject.activeInHierarchy) continue;
+                    if (tooltip == infoPanel.Tooltip) infoPanel.CloseTooltip();
+                    else tooltip.Close();
+                    ClearCardPins();
+                    return;
+                }
                 ClearCardPins();
-                if (activeEquipmentDrag != null) activeEquipmentDrag.CancelDrag();
-                if (controller.Phase == BattlePhase.SelectingTarget) controller.CancelSelection();
+                if (controller.Phase == BattlePhase.SelectingTarget)
+                { controller.CancelSelection(); return; }
+                if (runController != null) runController.OpenPauseMenu();
+                return;
             }
             if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment)
             {
                 Vector2 position = Mouse.current.position.ReadValue();
                 if (IsEmptyBattlefieldPoint(position)) ClearCardPins();
             }
+        }
+
+        private bool CancelActiveDrag()
+        {
+            bool cancelled = false;
+            if (activeEquipmentDrag != null) { activeEquipmentDrag.CancelDrag(); cancelled = true; }
+            foreach (CharacterCardView card in allyCards.Values)
+            {
+                if (!card.IsDragging) continue;
+                card.CancelDrag();
+                cancelled = true;
+            }
+            return cancelled;
+        }
+
+        public void CancelTransientInteractions()
+        {
+            CancelActiveDrag();
+            ClearCardPins();
+            SelectedEquipment = null;
+            if (infoPanel != null) infoPanel.CloseTooltip();
+            foreach (BookTooltipView tooltip in FindObjectsOfType<BookTooltipView>(true)) tooltip.Close();
+            if (runController != null && runController.View != null) runController.View.CloseTransientDetails();
+            if (controller != null && controller.Phase == BattlePhase.SelectingTarget) controller.CancelSelection();
         }
 
         public void ClearCardPins()
@@ -379,6 +419,7 @@ namespace CardCards.Battle
         }
         private void HandleAllyClicked(BattleUnitState unit)
         {
+            if (controller.IsSuspended) return;
             if (controller.Phase == BattlePhase.SelectingTarget)
             {
                 if (controller.PendingTargetRule == EffectTarget.AllySingle && controller.CanTarget(unit)) controller.SelectTarget(unit);
@@ -392,6 +433,7 @@ namespace CardCards.Battle
         }
         private void HandleEnemyClicked(BattleUnitState unit)
         {
+            if (controller.IsSuspended) return;
             infoPanel.InspectUnit(unit);
             if (controller.Phase == BattlePhase.SelectingTarget) controller.SelectTarget(unit);
         }

@@ -28,6 +28,7 @@ namespace CardCards.Battle
         public event Action BattleStarting;
         public event Action PartyChanged;
         public bool IsInitialized => battleInitialized;
+        public bool IsSuspended { get; private set; }
 
         public BattlePhase Phase { get; private set; } = BattlePhase.Resolving;
         public int TurnNumber { get; private set; }
@@ -39,7 +40,7 @@ namespace CardCards.Battle
         public BattleUnitState ActiveEnemy { get; private set; }
         public string LastMessage { get; private set; } = string.Empty;
         public InventoryGridState Backpack { get; private set; }
-        public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized &&
+        public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized && !IsSuspended &&
             (Phase == BattlePhase.Preparation || Phase == BattlePhase.Reorganizing ||
                 externalEquipmentPermission && Phase == BattlePhase.Victory);
         public IReadOnlyList<string> RecentLogs => recentLogs;
@@ -62,7 +63,7 @@ namespace CardCards.Battle
         {
             if (!battleInitialized) return;
             RefreshView();
-            if (Phase == BattlePhase.EnemyTurn && enemyTurnRoutine == null)
+            if (!IsSuspended && Phase == BattlePhase.EnemyTurn && enemyTurnRoutine == null)
                 enemyTurnRoutine = StartCoroutine(RunEnemyTurn());
         }
 
@@ -77,9 +78,26 @@ namespace CardCards.Battle
             ActiveEnemy = null;
         }
 
+        // Realtime enemy delays ignore timeScale, so suspension explicitly stops the coroutine.
+        // enemyCursor advances only after an action commits and remains valid across suspension.
+        public void SetSuspended(bool suspended)
+        {
+            if (IsSuspended == suspended) return;
+            IsSuspended = suspended;
+            if (suspended)
+            {
+                if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
+                enemyTurnRoutine = null;
+                ActiveEnemy = null;
+            }
+            else if (isActiveAndEnabled && battleInitialized && Phase == BattlePhase.EnemyTurn && enemyTurnRoutine == null)
+                enemyTurnRoutine = StartCoroutine(RunEnemyTurn());
+            RefreshView();
+        }
+
         public void SelectAlly(BattleUnitState ally)
         {
-            if (!isActiveAndEnabled || !battleInitialized || ally == null || !allies.Contains(ally) || !ally.IsAlive ||
+            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || ally == null || !allies.Contains(ally) || !ally.IsAlive ||
                 (Phase != BattlePhase.PlayerTurn && Phase != BattlePhase.Preparation && Phase != BattlePhase.Reorganizing)) return;
             SelectedAlly = ally;
             LastMessage = ally.HasUsedStandby ? $"{ally.Name} 本回合已收手，仍可查看信息。" : $"已选择 {ally.Name}。";
@@ -178,6 +196,7 @@ namespace CardCards.Battle
         {
             if (!CanAct(BattlePhase.Preparation)) return;
             BattleStarting?.Invoke();
+            if (IsSuspended) return;
             externalEquipmentPermission = false;
             ActionPoints = 4;
             TurnNumber = 1;
@@ -212,7 +231,7 @@ namespace CardCards.Battle
 
         public void RestartBattle()
         {
-            if (!isActiveAndEnabled || !battleInitialized ||
+            if (!isActiveAndEnabled || !battleInitialized || IsSuspended ||
                 (Phase != BattlePhase.Victory && Phase != BattlePhase.Defeat)) return;
             if (enemyTurnRoutine != null)
             {
@@ -227,7 +246,7 @@ namespace CardCards.Battle
         // Recruitment appends one fresh instance; existing members and inventory are retained.
         public bool TryRecruit(AllyDefinition recruit, out string error)
         {
-            if (!battleInitialized || Phase != BattlePhase.Victory || !externalEquipmentPermission || allies.Count >= 4)
+            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || Phase != BattlePhase.Victory || !externalEquipmentPermission || allies.Count >= 4)
                 return Refuse("只能在战后招募，且队伍最多四人。", out error);
             if (recruit == null) return Refuse("招募角色配置不存在。", out error);
             BattleUnitState member;
@@ -415,7 +434,7 @@ namespace CardCards.Battle
             // A shield survives the player's attack window and expires before this side acts again.
             if (enemyCursor == 0)
                 foreach (BattleUnitState enemy in enemies) enemy.ClearTemporaryEnemyArmor();
-            while (Phase == BattlePhase.EnemyTurn && enemyCursor < enemies.Count)
+            while (!IsSuspended && Phase == BattlePhase.EnemyTurn && enemyCursor < enemies.Count)
             {
                 BattleUnitState enemy = enemies[enemyCursor];
                 if (!enemy.IsAlive)
@@ -812,7 +831,7 @@ namespace CardCards.Battle
 
         private bool CanAct(BattlePhase requiredPhase)
         {
-            return isActiveAndEnabled && battleInitialized && Phase == requiredPhase;
+            return isActiveAndEnabled && battleInitialized && !IsSuspended && Phase == requiredPhase;
         }
 
         private static BattleUnitState FirstAlive(List<BattleUnitState> units)

@@ -1,6 +1,34 @@
 # Card_Cards：交付及验证记录
 
-## 最新交付：2026-12-01 居中装备、五档稀有度与精简介绍
+## 最新交付：2026-12-01 单冒险存档、主菜单与暂停
+
+依据：用户审查单冒险自动存档、战中退出回到战前整备、终局保留摘要并禁用继续等方案后，明确授权“执行”。
+
+- 启动显示主菜单：继续冒险、开始新冒险、退出游戏；显示战数、队伍人数、保存时间及有效游玩分钟。新冒险经确认、独立构造及验证后才替换旧档，写入失败保留原局。
+- 点击上方“菜单 Esc”或按 Esc 暂停；可继续、保存返回主菜单、保存退出。Esc 先取消拖拽／关闭详情／取消目标，再打开菜单。暂停明确停止敌方实时等待协程并保留行动游标，恢复不重复攻击。
+- 地图、整备、招募及领奖阶段保存完整结果；战斗中退出后恢复本场战前整备。保存失败保留内存结果并阻止继续推进，重试只写盘、不重复发放奖励。通关与败北均保存终局，不能继续已结束冒险。
+- 沿用 `CardCards/forest_run_24_v2/run.json` 目录，文件格式升级为3，新增局ID、UTC保存时间和游玩时长。支持v2内存迁移并保留 `.v2` 原字节；临时文件及原子替换、备份、`.previous` 旧局归档、`.active` 当前局标识和 `.terminal` 终局快照共同防止恢复已放弃／已结束冒险。主档提交后辅助归档失败视为已保存并显示警告，避免重试已提交操作。
+
+**场景接线已保存，无需手动设置Inspector。**新增 `SampleScene/Canvas/SaveInterface` 及 `SaveMenuView`，绑定 `RunRoot/RunController.saveMenu`。作者入口 `CardCards.EditorTools.SaveMenuAuthoring.Apply` 只定向更新存档菜单。保留已有战斗、书页、地图、奖励、招募及装备资源；未新增Layer／碰撞／动画、依赖或更改Unity／Packages／Project Settings。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及菜单接线 | Unity 2022.3.62f3c1实际编译与定向接线成功，菜单引用完整 | `Logs/SaveFeature-Authoring-final.log` |
+| Editor真实Play Mode | 38项通过、运行错误0；北京时间22:58完成；Null图形、640×480，只验证规则与接线 | `Logs/SaveFeature-PlayMode.json`、`Logs/SaveFeature-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors / 1 warning；北京时间22:59完成；警告为无图形批处理环境无法更新环境／反射探针 | `Logs/SaveFeature-WindowsBuild.json`、`Logs/SaveFeature-Build.log` |
+| Windows实际运行 | 39项通过、运行错误0，进程退出码0；北京时间23:00完成；Direct3D11、1280×720、Microsoft YaHei | `Logs/SaveFeature-Player.json`、`Logs/SaveFeature-Player.log` |
+| 独立进程冷启动 | 首个进程通过真实敌方回合制造败北并返回标题；第二个进程读取同一隔离目录，标题不接入运行中队伍、摘要保留、按钮与控制器均拒绝继续；1项通过、错误0、退出码0，23:01完成 | `Logs/SaveFeature-ColdStart.json`、`Logs/SaveFeature-ColdStart.log` |
+| 存档与菜单覆盖 | 无档不自动开局，真实新局／确认／取消／续玩／保存返回／恢复按钮与射线；独占锁模拟写失败、新局保留原档、领奖失败禁止推进／退出且重试不重复；战前快照、敌方实时暂停、v2迁移、主档／终局／备份损坏与旧局隔离；既有24战／三图／招募／技能／稀有度回归 | 两份运行报告checks与inputDiagnostics；文件服务检查使用隔离真实文件及独占锁；UI为组件事件派发，未注入物理或虚拟鼠标／键盘 |
+| 场景与保护范围 | 场景519→664个序列化对象，新增145、旧对象删除0；旧块仅Canvas子列表和RunController菜单引用两处变化。175个受保护文件哈希保持一致，构建自动补写URP资产另存后恢复 | `Logs/SaveFeature-SceneReview.json`、`Logs/SaveFeature-FinalStaticReview.json`、`Logs/SaveFeature-Baseline/`、`Logs/SaveFeature-UniversalRP-build-generated.asset` |
+| 实际画面复核 | 已查看空档主菜单、暂停、替换确认、可继续主菜单及战斗五张图；中文／摘要完整，菜单按钮未遮挡原操作 | `Logs/SaveFeature-Player-Screenshots/`；Player中URP相机／RenderTexture截图，不是桌面截图 |
+
+最新试玩入口：`Builds/SaveFeature/Windows/CardCards.exe`，须保留整个Windows输出目录。可观察验收：开始新冒险→推进／整备→菜单保存返回→继续保持进度；战中退出后回到同场战前；败北后重启只能开始新冒险。功能及技术学习报告见 `Docs/SaveSystem-Learning.md`，核心为状态快照、提交边界、失败重试和敌方协程暂停。
+
+测试只使用 `Logs/RunVerification-SaveFeature-*` 及临时隔离文件，没有使用正常游戏启动读写用户存档。v2兼容来自隔离夹具，未验证用户真实旧档；文件锁与损坏测试不能证明真实断电下的操作系统持久性。流程夹具会压低敌人生命、补充测试资源及制造伤亡，不证明原数值平衡或时长。人工鼠标／Esc手感仍待试玩。保留Unity场景空字段的原序列化尾空格；C#／Markdown差异空白检查通过，不宣称全仓 `git diff --check` 无警告。未提交／推送，无关未跟踪文件 `h origin main` 保留。
+
+中间失败证据保留：`Logs/SaveFeature-PlayMode-layout-failure.*`、`Logs/SaveFeature-PlayMode-map-back-failure.*` 分别发现旧菜单位置阻挡开始战斗／地图返回按钮，已移至现有按钮之外并通过最终真实射线回归。`Logs/SaveFeature-Authoring-incomplete-edit.log` 是并行编辑尚未结束时的一次编译错误，最终编译已通过；首次沙箱Unity启动受本机授权对话框阻塞，后续授权启动完成验证。
+
+## 历史交付：2026-12-01 居中装备、五档稀有度与精简介绍
 
 依据：用户要求格内素材居中、移除下方装备名称，授权设计随游戏推进变得更稀有／更强的装备与外观；介绍中显示稀有度、隐藏零数值与空段落。
 

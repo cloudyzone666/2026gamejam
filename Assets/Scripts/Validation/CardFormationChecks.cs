@@ -27,7 +27,7 @@ namespace CardCards.Validation
             VerifyPerspective(allies); VerifyPerspective(enemies);
             VerifyProjectedBoundaryHit(allies); VerifyProjectedBoundaryHit(enemies);
             VerifyBattleOrder(view);
-            checks.Add("Both card formations overlap, stay within the Canvas, expose clickable projected bodies, and layer display positions 1/3 above 2/4");
+            checks.Add("Both card formations follow their authored spacing, stay within the Canvas, expose clickable projected bodies, and layer display positions 1/3 above 2/4");
             yield return VerifyFloating(allies, enemies, mouse, checks, empty);
 
             foreach (CardFormationLayout formation in new[] { allies, enemies })
@@ -248,30 +248,29 @@ namespace CardCards.Validation
         public static void VerifyGeometry(CardFormationLayout formation)
         {
             Require(formation.Cards.Count > 0, "Formation has no living cards to verify.");
-            Rect? previous = null;
-            bool overlaps = false;
+            CardFormationSettings.SideSettings settings = formation.IsEnemy ? formation.Settings.enemy : formation.Settings.ally;
+            float expectedStep = settings.cardSize.x * (1f - settings.overlap);
+            float? previousSlot = null;
             foreach (CharacterCardView card in formation.Cards)
             {
+                float slot = ((RectTransform)card.transform).anchoredPosition.x;
+                if (previousSlot.HasValue)
+                    Require(Mathf.Abs(slot - previousSlot.Value - expectedStep) < 1f,
+                        "Formation card spacing differs from its authored slot step.");
+                previousSlot = slot;
                 CardPresentation presentation = card.GetComponent<CardPresentation>();
                 Require(presentation != null, "Character card has no projection presenter.");
                 Vector3[] corners = presentation.GetWorldCorners();
                 Require(corners != null && corners.Length == 4, "Projected card must provide four body corners.");
-                Vector2 minimum = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
-                Vector2 maximum = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
                 foreach (Vector3 corner in corners)
                 {
                     Vector2 screen = RectTransformUtility.WorldToScreenPoint(null, corner);
-                    minimum = Vector2.Min(minimum, screen); maximum = Vector2.Max(maximum, screen);
                     Require(screen.x >= -.5f && screen.x <= Screen.width + .5f && screen.y >= -.5f && screen.y <= Screen.height + .5f,
                         "Projected character card body extends beyond the screen.");
                 }
-                Rect bounds = Rect.MinMaxRect(minimum.x, minimum.y, maximum.x, maximum.y);
-                if (previous.HasValue && previous.Value.Overlaps(bounds)) overlaps = true;
-                previous = bounds;
                 Vector2 point = ClickablePoint(card);
                 Require(presentation.ContainsScreenPoint(point), "Projected visible point is outside the card's hit polygon.");
             }
-            Require(formation.Cards.Count < 2 || overlaps, "Formation lost the requested card overlap.");
         }
 
         // Card centres can be obscured by a neighbour. Sample the actual projected body and ask

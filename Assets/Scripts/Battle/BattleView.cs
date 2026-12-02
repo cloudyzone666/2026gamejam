@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using CardCards.Run;
 using UnityEngine;
@@ -48,6 +49,10 @@ namespace CardCards.Battle
         private CardFormationSettings runtimePresentationSettings;
         private readonly List<CharacterCardView> visibleCards = new List<CharacterCardView>(4);
         private readonly List<RaycastResult> pointerHits = new List<RaycastResult>();
+        private readonly List<CharacterCardView> resultCards = new List<CharacterCardView>(4);
+        private BattleTransitionView transitions;
+        private bool preserveVictoryCards;
+        private bool enemyFormationWasEnabled;
 
         public BattleController Controller => controller;
         public RectTransform DragLayer => dragLayer;
@@ -56,10 +61,13 @@ namespace CardCards.Battle
         public EquipmentItemView SelectedEquipment { get; private set; }
         public bool SuppressResultPanel { get; set; }
         public bool IsDraggingEquipment => activeEquipmentDrag != null;
+        public bool IsTransitionPlaying => transitions != null && transitions.IsPlaying;
+        public bool IsResultPresentationPlaying => transitions != null && transitions.IsResultPlaying;
+        public event Action ResultPresentationComplete;
         public CardFormationLayout AllyFormation { get; private set; }
         public CardFormationLayout EnemyFormation { get; private set; }
         public CardFormationSettings PresentationSettings => runtimePresentationSettings != null ? runtimePresentationSettings : cardFormationSettings;
-        public bool CanReorderCards => controller != null && !controller.IsSuspended && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
+        public bool CanReorderCards => controller != null && !controller.IsSuspended && !IsTransitionPlaying && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
 
         public void Initialize(BattleController battleController)
         {
@@ -72,6 +80,7 @@ namespace CardCards.Battle
                 return;
             }
             Font font = GetInterfaceFont();
+            InitializeTransitions(font);
             if (runtimePresentationSettings == null)
             {
                 runtimePresentationSettings = cardFormationSettings != null
@@ -106,26 +115,121 @@ namespace CardCards.Battle
             Refresh();
         }
 
+        private void InitializeTransitions(Font font)
+        {
+            if (transitions == null)
+            {
+                var root = new GameObject("BattleTransition", typeof(RectTransform), typeof(BattleTransitionView));
+                root.transform.SetParent(transform, false);
+                transitions = root.GetComponent<BattleTransitionView>();
+            }
+            transitions.Initialize(font, () => controller == null || !controller.isActiveAndEnabled || controller.IsSuspended,
+                HandleTransitionCompleted);
+            PlaceTransitionLayer();
+        }
+
+        private void PlaceTransitionLayer()
+        {
+            transitions.transform.SetAsLastSibling();
+            // The save/pause interface stays above the banner, including when it is inactive.
+            SaveMenuView menu = GetComponentInChildren<SaveMenuView>(true);
+            if (menu == null) return;
+            Transform menuRoot = menu.transform;
+            while (menuRoot.parent != null && menuRoot.parent != transform) menuRoot = menuRoot.parent;
+            if (menuRoot.parent == transform) transitions.transform.SetSiblingIndex(menuRoot.GetSiblingIndex());
+        }
+
+        public void BeginTurnPresentation(BattlePhase phase)
+        {
+            if (!configured || !isActiveAndEnabled ||
+                (phase != BattlePhase.PlayerTurn && phase != BattlePhase.EnemyTurn)) return;
+            CancelTransitions();
+            CancelTransientInteractions();
+            PlaceTransitionLayer();
+            transitions.PlayTurn(phase, controller.TurnNumber);
+            Refresh();
+        }
+
+        public void BeginResultPresentation(BattlePhase phase)
+        {
+            if (!configured || !isActiveAndEnabled ||
+                (phase != BattlePhase.Victory && phase != BattlePhase.Defeat)) return;
+            CancelTransitions();
+            CancelTransientInteractions();
+            if (phase == BattlePhase.Victory)
+            {
+                // Capture before Refresh hides the last defeated enemy. Earlier defeated cards stay hidden.
+                foreach (CharacterCardView card in enemyCards.Values)
+                    if (card != null && card.gameObject.activeSelf) resultCards.Add(card);
+                preserveVictoryCards = true;
+                enemyFormationWasEnabled = EnemyFormation != null && EnemyFormation.enabled;
+                if (EnemyFormation != null) EnemyFormation.enabled = false;
+            }
+            PlaceTransitionLayer();
+            transitions.PlayResult(phase, DissolveResultCards);
+            Refresh();
+        }
+
+        private void DissolveResultCards(float progress)
+        {
+            for (int i = 0; i < resultCards.Count; i++)
+                if (resultCards[i] != null) resultCards[i].SetDefeatDissolve(progress);
+        }
+
+        private void HandleTransitionCompleted(BattlePhase phase)
+        {
+            bool result = phase == BattlePhase.Victory || phase == BattlePhase.Defeat;
+            RestoreResultCards(result);
+            Refresh();
+            if (result) ResultPresentationComplete?.Invoke();
+        }
+
+        public void CancelTransitions()
+        {
+            if (transitions != null) transitions.Cancel();
+            RestoreResultCards(false);
+        }
+
+        private void RestoreResultCards(bool hide)
+        {
+            foreach (CharacterCardView card in resultCards)
+            {
+                if (card == null) continue;
+                card.ResetDefeatDissolve();
+                if (hide) card.gameObject.SetActive(false);
+            }
+            resultCards.Clear();
+            if (preserveVictoryCards && EnemyFormation != null) EnemyFormation.enabled = enemyFormationWasEnabled;
+            preserveVictoryCards = false;
+        }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public void CompletePresentationForVerification()
+        {
+            if (transitions != null) transitions.CompleteForVerification();
+        }
+#endif
+
         public void Refresh()
         {
             if (!configured || controller == null) return;
             BattlePhase phase = controller.Phase;
             bool finished = phase == BattlePhase.Victory || phase == BattlePhase.Defeat;
             turnText.text = phase == BattlePhase.Preparation ? "战前整备" : $"第 {controller.TurnNumber} 回合 · {GetPhaseName(phase)}";
-            actionPointText.text = phase == BattlePhase.Preparation ? "整备中" : $"行动点 {controller.ActionPoints} / 4";
+            actionPointText.text = phase == BattlePhase.Preparation ? "整备中" : $"行动点 {controller.ActionPoints} / {controller.MaxActionPoints}";
             instructionText.text = controller.LastMessage;
             if (selectionText != null) selectionText.text = GetSelectionText();
             string reason;
-            standbyButton.interactable = controller.CanBeginAction(BattleActionKind.Standby, out reason);
-            rotateButton.interactable = controller.CanBeginAction(BattleActionKind.Rotate, out reason);
-            flipButton.interactable = controller.CanBeginAction(BattleActionKind.Flip, out reason);
-            adjustButton.interactable = !controller.IsSuspended && (phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason));
+            standbyButton.interactable = !IsTransitionPlaying && controller.CanBeginAction(BattleActionKind.Standby, out reason);
+            rotateButton.interactable = !IsTransitionPlaying && controller.CanBeginAction(BattleActionKind.Rotate, out reason);
+            flipButton.interactable = !IsTransitionPlaying && controller.CanBeginAction(BattleActionKind.Flip, out reason);
+            adjustButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason));
             SetButtonText(adjustButton, phase == BattlePhase.Reorganizing ? "退出\n0" : "调整\n1");
-            cancelButton.interactable = !controller.IsSuspended && (phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null));
-            endTurnButton.interactable = !controller.IsSuspended && (phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn);
+            cancelButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null));
+            endTurnButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn);
             SetButtonText(endTurnButton, phase == BattlePhase.Preparation ? "开始战斗" : "结束回合");
-            resultPanel.SetActive(finished && !SuppressResultPanel);
-            restartButton.interactable = finished && !controller.IsSuspended;
+            resultPanel.SetActive(finished && !SuppressResultPanel && !IsTransitionPlaying);
+            restartButton.interactable = finished && !controller.IsSuspended && !IsTransitionPlaying;
             if (finished) resultText.text = phase == BattlePhase.Victory ? "战斗胜利\n敌方已全部倒下" : "战斗失败\n我方已全部倒下";
             RefreshCards(controller.Allies, allyCards, allyContainer, false);
             RefreshCards(controller.Enemies, enemyCards, enemyContainer, true);
@@ -138,6 +242,12 @@ namespace CardCards.Battle
         private void RefreshCards(IReadOnlyList<BattleUnitState> units,
             Dictionary<BattleUnitState, CharacterCardView> cards, RectTransform container, bool isEnemy)
         {
+            if (isEnemy && preserveVictoryCards)
+            {
+                foreach (CharacterCardView card in resultCards)
+                    if (card != null) card.Refresh(false, false, false, false, 0, 0);
+                return;
+            }
             // Identity, rather than living-index, owns each view. Reordering never rebinds a dragged card.
             var obsolete = new List<BattleUnitState>();
             foreach (var pair in cards)
@@ -167,13 +277,16 @@ namespace CardCards.Battle
                     }
                     cards.Add(unit, card);
                 }
-                card.gameObject.SetActive(unit.IsAlive);
-                if (!unit.IsAlive) continue;
+                // Reward saves reconstruct encounter definitions; a settled victory must not
+                // bring those monsters back after the disappearance or when loading rewards.
+                bool show = unit.IsAlive && (!isEnemy || controller.Phase != BattlePhase.Victory);
+                card.gameObject.SetActive(show);
+                if (!show) continue;
                 int order = controller.GetLivingOrder(unit);
                 visibleCards.Add(card);
                 int distance = isEnemy && controller.SelectedAlly != null ? controller.GetDistance(controller.SelectedAlly, unit) : 0;
                 bool target = controller.Phase == BattlePhase.SelectingTarget && controller.CanTarget(unit);
-                card.Refresh(ReferenceEquals(unit, controller.SelectedAlly), target, !controller.IsSuspended,
+                card.Refresh(ReferenceEquals(unit, controller.SelectedAlly), target, !controller.IsSuspended && !IsTransitionPlaying,
                     ReferenceEquals(unit, controller.ActiveEnemy), order, distance);
             }
             formation.SetCards(visibleCards);
@@ -242,7 +355,7 @@ namespace CardCards.Battle
                 if (runController != null) runController.OpenPauseMenu();
                 return;
             }
-            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment)
+            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment && !IsTransitionPlaying)
             {
                 Vector2 position = Mouse.current.position.ReadValue();
                 if (IsEmptyBattlefieldPoint(position)) ClearCardPins();
@@ -419,7 +532,7 @@ namespace CardCards.Battle
         }
         private void HandleAllyClicked(BattleUnitState unit)
         {
-            if (controller.IsSuspended) return;
+            if (controller.IsSuspended || IsTransitionPlaying) return;
             if (controller.Phase == BattlePhase.SelectingTarget)
             {
                 if (controller.PendingTargetRule == EffectTarget.AllySingle && controller.CanTarget(unit)) controller.SelectTarget(unit);
@@ -433,13 +546,16 @@ namespace CardCards.Battle
         }
         private void HandleEnemyClicked(BattleUnitState unit)
         {
-            if (controller.IsSuspended) return;
+            if (controller.IsSuspended || IsTransitionPlaying) return;
             infoPanel.InspectUnit(unit);
             if (controller.Phase == BattlePhase.SelectingTarget) controller.SelectTarget(unit);
         }
 
+        private void OnDisable() { CancelTransitions(); }
+
         private void OnDestroy()
         {
+            CancelTransitions();
             if (runtimePresentationSettings != null) Destroy(runtimePresentationSettings);
             if (!buttonsBound) return;
             standbyButton.onClick.RemoveListener(HandleStandby);

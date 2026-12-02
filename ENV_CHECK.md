@@ -1,6 +1,82 @@
 # Card_Cards：交付及验证记录
 
-## 最新交付：2026-12-01 单冒险存档、主菜单与暂停
+## 最新交付：2026-12-03 战前生命装备补满与旋转单击
+
+依据：用户本次试玩反馈，要求战前穿戴生命装备后当前生命等于新上限，战斗中仅增加上限；无名剑客旋转选敌人应只点击一次。
+
+- 在`BattleController.TryMoveEquipment`成功转移并重算属性之后，仅`Preparation`阶段且接收者生命上限实际增加时回满生命。拖放、双击穿戴及角色间转移共用此入口。护盾不回满；卸装继续夹取，原槽放回、非生命装备、失败操作、战斗整顿、奖励整理及读档均不触发治疗。
+- 根因确认：职业旋转与装配的单体旋转技能分别申请目标，导致玩家需要重复点击。`BattleActionResolver.BuildPlan`现在让连续同类单体效果共用一个目标索引；职业→技能的结算顺序、数值来源、一次扣点和最后切形态保持。显式双目标仍独立选取，敌我混合效果仍按段选择，目标死亡后后续效果跳过。
+
+**无需手动场景／Prefab／Inspector接线。**生产改动仅以上两个现有脚本；沿用现有Button、uGUI事件、输入模块、装备和存档结构。未改资源数据、场景、Prefab、Layer、碰撞、动画、Unity版本、Packages或ProjectSettings。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与完整战斗UI Play Mode | 45项通过、运行错误0；北京时间12月2日23:59完成，Null图形640×480。覆盖装备补血／不补血边界、单次真实鼠标按下松开完成职业＋技能旋转、伤害与AP、既有四操作及UI | `Logs/EquipRotate-BattleUI-PlayMode.json`、`Logs/EquipRotate-BattleUI-PlayMode.log` |
+| 完整冒险Play Mode | 46项通过、运行错误0；北京时间12月3日00:02完成，Null图形640×480。新增职业＋技能共享目标、重复提交防重、双目标降级及敌我混合分段检查，既有冒险／横幅／奖励／存档回归通过 | `Logs/EquipRotate-PlayMode.json`、`Logs/EquipRotate-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors／0 warnings；北京时间12月3日00:03完成，用时18.653秒，构建进程退出码0 | `Logs/EquipRotate-WindowsBuild.json`、`Logs/EquipRotate-Build.log` |
+| Windows完整战斗UI实际运行 | 46项通过、运行错误0；北京时间12月3日00:05完成，Direct3D11、1280×720。包含装备生命规则和真实UI输入模块的一次敌卡点击旋转检查，含中文字符检查 | `Logs/EquipRotate-BattlePlayer.json`、`Logs/EquipRotate-BattlePlayer.log` |
+| Windows完整冒险实际运行 | 46项通过、运行错误0；北京时间12月3日00:06完成，Direct3D11、1280×720。技能、冒险、奖励、横幅、暂停和隔离存档回归通过 | `Logs/EquipRotate-Player.json`、`Logs/EquipRotate-Player.log` |
+| 静态检查 | 41个保护文件与本轮基线SHA256一致，无资源删除／缺失meta；C#与Markdown差异空白检查通过。Unity2022.3.62f3c1、URP14.0.12、Input System1.14.2及`activeInputHandler: 1`保持 | `Logs/EquipRotate-StaticReview.json`、`Logs/EquipRotate-Baseline/protected.json` |
+
+最新试玩入口：`Builds/EquipRotate/Windows/CardCards.exe`，需要保留整个Windows输出目录。可观察验收：受伤角色在战前穿戴生命+10装备后回满到新上限；战中整顿穿戴同一装备保持当前生命、只提高上限；无名剑客装配单体旋转技能后选择旋转，只点击一次射程内敌人就结算职业与技能、旋转并扣1AP。技术学习报告见`Docs/EquipRotate-Learning.md`。
+
+完整冒险只使用`Logs/RunVerification-EquipRotate-Editor-01`及`Logs/RunVerification-EquipRotate-Player-01`隔离存档，独立战斗夹具隔离Run／菜单且不初始化正常存档服务；未读取或修改用户正常游戏存档。流程夹具会补充测试物品／技能、调整敌方生命并制造伤亡，不能证明原始数值平衡或整局时长；本次自动鼠标事件检查不替代人工操作手感。构建自动补写URP资产已另存`Logs/EquipRotate-UniversalRP-build-generated.asset`并恢复任务基线。此前未提交修改及无关未跟踪文件`h origin main`保留；未提交／推送。
+
+## 历史交付：2026-12-02 详情避让、回合横幅与战后演出
+
+依据：本次用户要求人物／怪物详情避让对应卡面；双方回合与战斗胜负显示参考《杀戮尖塔》的横幅，胜利后先让怪物逐渐消散，再显示奖励。
+
+- 人物、怪物与招募候选详情按源卡实际可见范围选择左右／上下空位，纳入透视、悬停放大、浮动和血盾条／怪物意图；最终布局后重新定位。悬停我方人物只展示信息，不改变操作者或左页选择。装备继续使用原鼠标定位。
+- 双方回合开始播放约0.9秒的暗色金字横幅，普通刷新不重播；横幅期间禁止行动与装备操作，敌方AI等横幅结束才行动。胜负横幅约1.2秒，失败标题使用红色强调。
+- 胜利顺序为“战斗胜利”横幅→最后仍可见敌卡约0.85秒渐隐并向右上轻移→招募／奖励；已经隐藏的敌人不会重新出现。失败先显示“战斗失败”再打开终局界面。
+- 胜负判定、奖励生成与存档立即执行，只延后打开结果界面。暂停冻结演出；返回标题、换局、重开及恢复存档取消旧动画，避免旧回调打开奖励。读取已保存的奖励直接恢复结算界面，不重播横幅；同时修复此时重建的怪物卡错误显示在奖励背景的问题。
+
+**运行时自动接线，无需手动设置场景、Prefab或Inspector。**`BattleView.Initialize`在现有Canvas下创建`BattleTransition`，层级位于存档／暂停界面下方。未新增Layer／碰撞／动画事件／Shader／依赖，Unity 2022.3.62f3c1、URP14.0.12、Input System1.14.2及`activeInputHandler: 1`实际配置保持不变。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及独立战斗规则Play Mode | 24项通过、运行错误0；北京时间15:59完成，Null图形640×480。覆盖既有人数AP、四行动、形态及装备规则 | `Logs/Presentation-BattleRules.json`、`Logs/Presentation-BattleRules.log` |
+| 完整战斗UI Play Mode | 43项通过、运行错误0；北京时间16:25完成，Null图形640×480。覆盖真实四人悬停、队形、目标选择、调整、详情与战斗控件回归 | `Logs/Presentation-BattleUI-PlayMode.json`、`Logs/Presentation-BattleUI-PlayMode.log` |
+| 完整冒险Play Mode | 45项通过、运行错误0；北京时间16:29完成，Null图形640×480。覆盖横幅、锁定、敌人等待、暂停／取消、胜败延后界面、即时保存、奖励读档及既有冒险回归 | `Logs/Presentation-PlayMode.json`、`Logs/Presentation-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors／0 warnings；北京时间16:31完成，用时12.059秒 | `Logs/Presentation-WindowsBuild.json`、`Logs/Presentation-Build.log` |
+| Windows完整冒险实际运行 | 45项通过、运行错误0、进程退出码0；北京时间16:34完成，Direct3D11、1280×720、Microsoft YaHei，29张渲染截图 | `Logs/Presentation-Player.json`、`Logs/Presentation-Player.log` |
+| Windows完整战斗UI实际运行 | 44项通过、运行错误0、进程退出码0；北京时间16:33完成，同为Direct3D11、1280×720，另包含真实图形下的中文字符检查，10张渲染截图 | `Logs/Presentation-BattlePlayer.json`、`Logs/Presentation-BattlePlayer.log` |
+| 静态资源保护 | 41个场景／Prefab／渲染设置／Packages／ProjectSettings保护文件与本轮基线字节一致；累计修改Assets（含前次工作）meta齐全，无资源删除，两份新增脚本GUID各唯一 | `Logs/Presentation-StaticReview.json`、`Logs/Presentation-Baseline/protected.json` |
+| 实际画面复核 | 已查看人物／怪物／招募详情避让、双方回合横幅、胜利横幅、敌卡半透明渐隐、延后奖励和失败横幅；奖励读档后背景无怪物卡 | `Logs/Presentation-Player-Screenshots/`、`Logs/Presentation-BattlePlayer-Screenshots/`；来自Player内URP相机／RenderTexture，并非桌面截图 |
+
+最新试玩入口：`Builds/Presentation/Windows/CardCards.exe`，分发需保留整个Windows输出目录。可观察验收：悬停人物／怪物，详情在其周围且不覆盖源卡；开战／结束回合显示对应横幅；获胜后依次横幅、敌卡消散、奖励，失败先显示失败横幅；暂停／继续不跳过演出或重复结算。技术学习报告见`Docs/BattlePresentation-Learning.md`，说明坐标转换、可取消协程、CanvasGroup渐隐及结算与展示的分离。
+
+本次完整冒险测试只使用`Logs/RunVerification-Presentation-*`隔离存档，独立战斗夹具在Start前隔离Run／菜单，不初始化正常存档服务；未读取或修改用户正常游戏存档。流程夹具会压低敌方生命、补充测试资源并制造伤亡，不能证明原始数值平衡或整局时长；真实鼠标／键盘手感仍待人工试玩。构建自动补写的URP资产另存为`Logs/Presentation-UniversalRP-build-generated.asset`，项目文件已恢复本轮基线字节。未提交／推送，前次任务修改及无关未跟踪文件`h origin main`保留。
+
+中间失败证据保留：`Presentation-BattlePlayer-old-spacing-failure.*`为旧检查要求当前设计未采用的可见卡面重叠；`Presentation-BattleUI-disabled-run-reference-failure.*`为独立夹具仍引用已禁用Run导致Esc被标题状态拦截；`Presentation-BattleUI-pinned-tooltip-fixture-failure.*`为前一套检查遗留固定详情。已分别改为核对实际队形步距、隔离夹具Run引用及清理套件边界，最终上述报告通过；未因此更改正常游戏的卡片尺寸／间距或Esc逻辑。
+
+## 历史交付：2026-12-02 人数行动点、空装开局与统一装备加成
+
+依据：本次用户要求行动点上限随角色人数、初始无装备、装备取消上下端并只显示名称／稀有度／数值加成。
+
+- 行动点容量按存活我方人数计算，开战及每个我方回合回满、不保留；UI与日志同步显示当前容量。阵亡成员保留身份但不提供行动点，招募后后续战斗按新人数计算。原动作消耗不变，因此单人1点时不能执行消耗2点的翻面。
+- 新冒险穿戴槽与背包为空，招募角色默认空装；`FourVsFour.asset`、`DraftParty.asset`的8个角色与2份初始背包列表已清空。旧存档恢复仍按保存的物品、位置和实例ID加载，不删除已获得的装备。
+- 36件装备定义统一为攻击／生命／护甲固定加成，取各件原上端属性作为迁移基准，移除上下端和装备行动触发效果。形态基础值乘倍率并取整后再加装备数值，旋转／翻面不改变同一装备的加成量；奖励五档稀有度及成长保留。旧档按新定义重算上限，超出新上限的旧生命或护甲会被夹取。
+- 悬停、固定详情及奖励候选仅显示名称、稀有度和非零加成，例如“攻击力 +2”；背景描述、操作说明和旧效果段落已移除。三个Editor生成入口同步新数据规则。
+
+**沿用现有场景、Prefab和Inspector绑定，无需手动接线。**未新增Layer／碰撞／动画／依赖，Unity 2022.3.62f3c1、URP14.0.12、Input System1.14.2及`activeInputHandler: 1`实际配置保持不变。
+
+| 本次实际验证 | 结果及边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及独立战斗规则Play Mode | 24项通过、运行错误0；北京时间14:55完成，Null图形640×480。覆盖1–4人开局／回满、阵亡后容量、招募增长、AP0切回合、跨形态固定装备增量及无装备额外触发 | `Logs/BalanceRules-BattleRules.json`、`Logs/BalanceRules-BattleRules.log` |
+| 完整冒险真实Play Mode | 38项通过、运行错误0；北京时间14:57完成，Null图形640×480。包含空装新局、招募空装、30奖励定义／36总定义、介绍、奖励、单格交互、装备与存档回归 | `Logs/BalanceRules-PlayMode.json`、`Logs/BalanceRules-PlayMode.log` |
+| Windows Development构建 | Succeeded，0 errors／1 warning；北京时间14:58完成。警告为无图形批处理环境无法更新Ambient／Reflection Probes | `Logs/BalanceRules-WindowsBuild.json`、`Logs/BalanceRules-Build.log` |
+| Windows实际运行 | 38项通过、运行错误0、进程退出码0；北京时间15:02完成。Direct3D11、1280×720、Microsoft YaHei，使用隔离目录运行完整冒险与UI回归 | `Logs/BalanceRules-Player.json`、`Logs/BalanceRules-Player.log` |
+| 静态资源与保护范围 | 54个修改Assets的meta齐全，现有GUID保留，36件迁移与30件稀有度倍率正确，初始列表全空，无删除资源；场景／Prefab／Packages／ProjectSettings等保护文件与基线字节一致 | `Logs/BalanceRules-StaticReview.json`、`Logs/BalanceRules-Baseline/`；最终复查33条基线记录（含重复路径）差异0 |
+| 实际画面复核 | 已查看装备浮窗、单人空装战斗及奖励三张Player渲染图：只列有效属性、行动点1/1、空穿戴／背包、奖励名称／稀有度／加成可读 | `Logs/BalanceRules-Player-Screenshots/`，截图由Player内URP相机／RenderTexture生成 |
+
+最新可执行入口：`Builds/BalanceRules/Windows/CardCards.exe`，分发需保留整个Windows输出目录。开始新冒险→进入首战即可观察空背包、空穿戴槽、行动点1/1；取得精铁剑后显示“攻击力 +2”，旋转与翻面不改变该装备增量。技术学习报告见 `Docs/BalanceRules-Learning.md`。
+
+本次自动测试仅使用`Logs/RunVerification-BalanceRules-*`及临时隔离夹具；未读取或修改用户正常游戏存档。流程测试会压低敌方生命、补充测试资源并制造伤亡，不能证明原始数值平衡或整局时长；真实鼠标／键盘手感仍待人工试玩。独立战斗规则模式在Start前隔离Run／菜单，不初始化存档服务；完整Run套件则验证真实菜单和存档。构建补写的URP资产已另存`Logs/BalanceRules-UniversalRP-build-generated.asset`并恢复原字节；C#／Markdown及全部本次tracked差异空白检查通过。未提交／推送，既有无关未跟踪文件`h origin main`保留。
+
+中间失败报告保留：`BalanceRules-PlayMode-old-label-failure.*`为旧检查仍使用“护盾”装备文案；`BalanceRules-PlayMode-reused-save-failure.*`为重复使用非空测试存档目录；`BalanceRules-PlayMode-old-starting-fixture-failure.*`为旧夹具假设角色自带剑甲；`BalanceRules-BattleRules-casualty-fixture-failure.*`为测试角色生命1在背面倍率下不满足既有配置校验。对应检查／夹具均已修正，最终上述报告通过。初次沙箱Unity授权弹窗未开始编译，进程已关闭，正式验证使用授权启动。
+
+## 历史交付：2026-12-01 单冒险存档、主菜单与暂停
 
 依据：用户审查单冒险自动存档、战中退出回到战前整备、终局保留摘要并禁用继续等方案后，明确授权“执行”。
 

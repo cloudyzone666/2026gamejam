@@ -1,0 +1,306 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using CardCards.Battle;
+using CardCards.Run;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace CardCards.Validation
+{
+    /// <summary>Real presentation timing checks; rule fixture helpers finish only the current animation.</summary>
+    public static class BattlePresentationChecks
+    {
+        public static void StartRuleFixture(BattleController battle)
+        {
+            battle.StartBattle();
+            CompleteRuleFixture(battle);
+        }
+
+        public static void CompleteRuleFixture(BattleController battle)
+        {
+            // An explicit, one-shot fixture operation. Future transitions still play normally.
+            BattleView view = Read<BattleView>(battle, "view");
+            if (view != null) view.CompletePresentationForVerification();
+        }
+
+        public static IEnumerator WaitForPresentation(BattleView view)
+        {
+            float deadline = Time.realtimeSinceStartup + 8f;
+            while (view.IsTransitionPlaying)
+            {
+                Require(Time.realtimeSinceStartup < deadline, "Presentation did not complete within eight seconds.");
+                yield return null;
+            }
+        }
+
+        public static void VerifyTooltipAvoidance(BookTooltipView tooltip, string operation)
+        {
+            Canvas.ForceUpdateCanvases();
+            Require(tooltip.IsVisible && tooltip.IsAvoidingSource,
+                operation + ": character details have no visible source avoidance bounds.");
+            Require(tooltip.TryGetScreenRect(out Rect panel), operation + ": details bounds are unavailable.");
+            Require(tooltip.TryGetAvoidedScreenRect(out Rect source), operation + ": source card bounds are unavailable.");
+            Require(!panel.Overlaps(source), operation + ": character details overlap their source card: " + panel + " / " + source);
+            Require(panel.xMin >= -1f && panel.yMin >= -1f && panel.xMax <= Screen.width + 1f && panel.yMax <= Screen.height + 1f,
+                operation + ": character details extend outside the screen: " + panel);
+        }
+
+        public static IEnumerator Run(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            Require(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(run.SavePath)) ==
+                RunVerification.RequireIsolatedSaveDirectory(), "Presentation checks require the isolated run save.");
+            BattleController battle = run.Battle;
+            BattleView view = run.BattleView;
+            int completedResults = 0;
+            Action onResult = () => completedResults++;
+            view.ResultPresentationComplete += onResult;
+            try
+            {
+                FreshEncounter(run, 109);
+                yield return VerifyCharacterTooltips(run, report, reportPath);
+                battle.StartBattle();
+                Require(battle.Phase == BattlePhase.PlayerTurn && view.IsTransitionPlaying && !view.IsResultPresentationPlaying,
+                    "Starting battle did not play a player-turn banner.");
+                Require(BannerTitle(view) == "我方回合", "The opening banner has the wrong player-turn label.");
+                Require(!Read<Button>(view, "endTurnButton").IsInteractable() && !battle.CanModifyEquipment,
+                    "The player-turn banner did not lock the end-turn button and equipment.");
+                view.InfoPanel.PreviewCharacter(battle.Allies[0], view, Vector2.zero);
+                view.InfoPanel.PreviewEnemy(battle.Enemies[0], view, Vector2.zero);
+                view.InfoPanel.PreviewAction(BattleActionKind.Standby, view, Vector2.zero);
+                view.InfoPanel.InspectUnit(battle.Allies[0]);
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Character, enemy or action details opened over the turn banner.");
+                battle.SelectAlly(battle.Allies[0]);
+                Require(!battle.BeginAction(BattleActionKind.Standby), "An action was accepted during the player-turn banner.");
+                battle.EndPlayerTurn();
+                Require(battle.Phase == BattlePhase.PlayerTurn, "The opening banner accepted end-turn input.");
+                yield return new WaitForSecondsRealtime(.12f);
+                CanvasGroup banner = BannerGroup(view);
+                RectTransform band = Read<RectTransform>(Transition(view), "band");
+                float frozenAlpha = banner.alpha;
+                Vector3 frozenScale = band.localScale;
+                run.OpenPauseMenu();
+                yield return new WaitForSecondsRealtime(.25f);
+                Require(run.IsPaused && view.IsTransitionPlaying && Mathf.Approximately(banner.alpha, frozenAlpha) &&
+                    band.localScale == frozenScale, "Pausing did not freeze the current banner animation.");
+                run.ClosePauseMenu();
+                yield return RunVerification.Capture(report, reportPath, "Presentation-01-player-turn");
+                yield return WaitForPresentation(view);
+                for (int i = 0; i < 3; i++) { view.Refresh(); run.View.Refresh(); yield return null; }
+                Require(!view.IsTransitionPlaying, "Refreshing the current phase replayed its banner.");
+                battle.SelectAlly(battle.Allies[0]);
+                Require(battle.CanBeginAction(BattleActionKind.Standby, out _), "Player controls did not unlock after the banner.");
+                report.checks.Add("Real player-turn banner: exact Chinese label, action/end-turn/equipment lock, pause freezes animation, normal completion unlocks, same-phase refresh does not replay");
+
+                string enemiesBefore = EnemyState(battle);
+                string partyBefore = JsonUtility.ToJson(run.CaptureParty());
+                battle.EndPlayerTurn();
+                Require(battle.Phase == BattlePhase.EnemyTurn && view.IsTransitionPlaying && BannerTitle(view) == "敌方回合",
+                    "Ending the player turn did not show the enemy-turn banner.");
+                yield return new WaitForSecondsRealtime(.12f);
+                Require(battle.ActiveEnemy == null && EnemyState(battle) == enemiesBefore &&
+                    JsonUtility.ToJson(run.CaptureParty()) == partyBefore,
+                    "Enemy AI changed resources or intents before the enemy-turn banner completed.");
+                yield return RunVerification.Capture(report, reportPath, "Presentation-02-enemy-turn");
+                float deadline = Time.realtimeSinceStartup + 8f;
+                while (battle.Phase == BattlePhase.EnemyTurn)
+                {
+                    Require(Time.realtimeSinceStartup < deadline, "Enemy AI stalled after the banner.");
+                    yield return null;
+                }
+                Require(battle.Phase == BattlePhase.PlayerTurn && view.IsTransitionPlaying && BannerTitle(view) == "我方回合",
+                    "The next player turn did not show its own banner.");
+                yield return WaitForPresentation(view);
+                report.checks.Add("Real enemy-turn banner appears before AI wind-up/damage/intent changes; AI completes once and the next player-turn banner plays");
+
+                FreshEncounter(run, 109);
+                battle.StartBattle();
+                yield return WaitForPresentation(view);
+                PrepareVictory(battle);
+                Require(battle.Phase == BattlePhase.Victory && view.IsResultPresentationPlaying && BannerTitle(view) == "战斗胜利",
+                    "Victory did not start the result banner immediately.");
+                Require(run.Progress.stage == RunStage.Rewards && !run.HasPendingSave && !run.View.RewardsVisible &&
+                    !run.View.RecruitmentVisible && !Read<GameObject>(run.View, "endingPanel").activeSelf,
+                    "Victory rewards were not committed immediately and visually deferred.");
+                var saves = new RunSaveService(RunVerification.RequireIsolatedSaveDirectory());
+                Require(saves.TryLoad(out RunProgress saved, out _) && saved.stage == RunStage.Rewards &&
+                    saved.completedNodeIds.Count == 1 && JsonUtility.ToJson(saved.rewards) == JsonUtility.ToJson(run.Progress.rewards),
+                    "Victory presentation delayed or changed the durable reward save.");
+                string rewardsBefore = JsonUtility.ToJson(run.Progress.rewards);
+                Require(!run.ClaimEquipment(0), "Equipment could be claimed while the victory presentation was active.");
+                run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                Require(run.Progress.stage == RunStage.Rewards && JsonUtility.ToJson(run.Progress.rewards) == rewardsBefore,
+                    "Victory presentation allowed hidden reward mutation or progression.");
+                var retainedCards = new List<CharacterCardView>(Read<List<CharacterCardView>>(view, "resultCards"));
+                Require(retainedCards.Count > 0, "Victory removed every monster card before the dissolve.");
+                Require(Mathf.Approximately(CardAlpha(retainedCards[0]), 1f), "Monsters faded before the victory banner.");
+                yield return new WaitForSecondsRealtime(.22f);
+                Require(BannerGroup(view).alpha > .9f, "The victory banner did not become fully visible before capture.");
+                yield return RunVerification.Capture(report, reportPath, "Presentation-03-victory-banner");
+                deadline = Time.realtimeSinceStartup + 5f;
+                while (CardAlpha(retainedCards[0]) > .55f)
+                {
+                    Require(view.IsResultPresentationPlaying && !run.View.RewardsVisible && Time.realtimeSinceStartup < deadline,
+                        "Victory did not progress from its banner into a visible monster dissolve.");
+                    yield return null;
+                }
+                Require(CardAlpha(retainedCards[0]) > 0f, "Monster cards disappeared without an intermediate fade.");
+                run.OpenPauseMenu();
+                float frozenCardAlpha = CardAlpha(retainedCards[0]);
+                yield return new WaitForSecondsRealtime(.25f);
+                Require(view.IsResultPresentationPlaying && Mathf.Approximately(CardAlpha(retainedCards[0]), frozenCardAlpha) &&
+                    !run.View.RewardsVisible, "Pause did not freeze the monster dissolve and hidden rewards.");
+                run.ClosePauseMenu();
+                yield return RunVerification.Capture(report, reportPath, "Presentation-04-monster-dissolve");
+                yield return WaitForPresentation(view);
+                Require(run.View.RewardsVisible && completedResults == 1, "Rewards did not appear exactly once after the dissolve.");
+                foreach (CharacterCardView card in retainedCards)
+                    Require(!card.gameObject.activeSelf, "A dissolved monster card remained visible after rewards opened.");
+                view.Refresh(); run.View.Refresh();
+                Require(!view.IsTransitionPlaying && completedResults == 1, "Settlement refresh replayed or repeated the victory result.");
+                yield return RunVerification.Capture(report, reportPath, "Presentation-05-deferred-rewards");
+                report.checks.Add("Real victory order: durable Rewards save and fixed choices immediately; hidden/locked rewards during victory banner then gradual monster fade; pause freezes fade; one result callback reveals rewards and hides monsters");
+
+                Require(run.Resume(), "Could not resume the durable Rewards save.");
+                yield return null;
+                Require(run.Progress.stage == RunStage.Rewards && run.View.RewardsVisible &&
+                    JsonUtility.ToJson(run.Progress.rewards) == rewardsBefore &&
+                    !view.IsTransitionPlaying && completedResults == 1,
+                    "Rewards resume changed choices, hid rewards or replayed the completed result.");
+                foreach (CharacterCardView card in view.GetComponentsInChildren<CharacterCardView>(true))
+                    Require(card.Unit == null || !card.Unit.IsEnemy || !card.gameObject.activeSelf,
+                        "Resuming Rewards restored a visible monster card behind settlement.");
+                report.checks.Add("Real Rewards resume preserves fixed choices and the visible settlement, keeps all monster views hidden, and never replays or repeats its completed result");
+
+                // Starting a new adventure while a result is playing must cancel its pending callback.
+                FreshEncounter(run, 109);
+                battle.StartBattle();
+                yield return WaitForPresentation(view);
+                PrepareVictory(battle);
+                Require(view.IsResultPresentationPlaying, "Cancellation fixture did not start a real victory presentation.");
+                run.StartNewRun(110);
+                Require(!view.IsTransitionPlaying && run.Progress.stage == RunStage.Map && completedResults == 1,
+                    "New adventure did not synchronously cancel the old result.");
+                yield return new WaitForSecondsRealtime(2.2f);
+                Require(!view.IsTransitionPlaying && run.Progress.stage == RunStage.Map && !run.View.RewardsVisible &&
+                    completedResults == 1, "An old victory callback resurfaced rewards in the new adventure.");
+                report.checks.Add("Rapid new-adventure replacement cancels the old result, restores presentation state and prevents stale reward/callback effects");
+
+                FreshEncounter(run, 109);
+                BattleUnitState survivor = battle.Allies[0];
+                survivor.ApplyDamage(survivor.CurrentArmor + survivor.CurrentHealth - 1);
+                battle.StartBattle();
+                yield return WaitForPresentation(view);
+                battle.EndPlayerTurn();
+                deadline = Time.realtimeSinceStartup + 12f;
+                while (battle.Phase != BattlePhase.Defeat)
+                {
+                    Require(Time.realtimeSinceStartup < deadline, "Real enemy defeat did not finish.");
+                    if (battle.Phase == BattlePhase.PlayerTurn && !view.IsTransitionPlaying) battle.EndPlayerTurn();
+                    yield return null;
+                }
+                Require(view.IsResultPresentationPlaying && BannerTitle(view) == "战斗失败" && run.Progress.stage == RunStage.Lost &&
+                    !Read<GameObject>(run.View, "endingPanel").activeSelf,
+                    "Defeat did not commit Lost immediately while showing its result banner before the ending.");
+                Require(saves.TryLoad(out saved, out _) && saved.stage == RunStage.Lost && !run.CanContinue,
+                    "The defeat banner delayed the terminal save.");
+                yield return new WaitForSecondsRealtime(.22f);
+                Require(BannerGroup(view).alpha > .9f, "The defeat banner did not become fully visible before capture.");
+                yield return RunVerification.Capture(report, reportPath, "Presentation-06-defeat-banner");
+                yield return WaitForPresentation(view);
+                Require(Read<GameObject>(run.View, "endingPanel").activeSelf && completedResults == 2,
+                    "The defeat ending did not appear after exactly one banner completion.");
+                report.checks.Add("Real enemy defeat commits terminal Lost immediately, shows 战斗失败 first, then reveals the ending after one result callback");
+            }
+            finally
+            {
+                view.ResultPresentationComplete -= onResult;
+                if (run.IsPaused) run.ClosePauseMenu();
+                run.StartNewRun(321);
+            }
+        }
+
+        private static void FreshEncounter(RunController run, int seed)
+        {
+            run.StartNewRun(seed);
+            List<RunMapNode> nodes = run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId);
+            Require(run.Progress.stage == RunStage.Map && nodes.Count > 0 && run.EnterNode(nodes[0].id),
+                "Could not prepare the presentation encounter.");
+        }
+
+        private static IEnumerator VerifyCharacterTooltips(RunController run, BattleVerificationReport report, string path)
+        {
+            BattleView view = run.BattleView;
+            BattleUnitState previousInspection = view.InfoPanel.InspectedAlly;
+            foreach (BattleUnitState unit in new[] { run.Battle.Allies[0], run.Battle.Enemies[0] })
+            {
+                CharacterCardView card = null;
+                foreach (CharacterCardView candidate in view.GetComponentsInChildren<CharacterCardView>())
+                    if (ReferenceEquals(candidate.Unit, unit)) { card = candidate; break; }
+                Require(card != null, "No real character card exists for hover inspection.");
+                view.InfoPanel.CloseTooltip();
+                Canvas.ForceUpdateCanvases();
+                RectTransform rect = (RectTransform)card.transform;
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                var pointer = new PointerEventData(EventSystem.current) { position = point };
+                ExecuteEvents.Execute(card.gameObject, pointer, ExecuteEvents.pointerEnterHandler);
+                yield return null;
+                yield return null;
+                Require(view.InfoPanel.Tooltip.Title == unit.Name &&
+                    ReferenceEquals(view.InfoPanel.InspectedAlly, previousInspection),
+                    "Character hover changed the selected book page or showed the wrong unit.");
+                VerifyTooltipAvoidance(view.InfoPanel.Tooltip, unit.IsEnemy ? "Monster hover" : "Ally hover");
+                yield return RunVerification.Capture(report, path,
+                    unit.IsEnemy ? "Presentation-00-monster-details-beside-card" : "Presentation-00-character-details-beside-card");
+                ExecuteEvents.Execute(card.gameObject, pointer, ExecuteEvents.pointerExitHandler);
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Character details remained after pointer exit.");
+            }
+            report.checks.Add("Real ally and monster card enter/exit handlers show correct temporary details beside the complete source card bounds, inside the screen, without changing the selected book page");
+        }
+
+        private static void PrepareVictory(BattleController battle)
+        {
+            BattleUnitState target = battle.Enemies[0];
+            foreach (BattleUnitState enemy in battle.Enemies)
+                enemy.ApplyDamage(enemy.CurrentArmor + enemy.CurrentHealth - (ReferenceEquals(enemy, target) ? 1 : 0));
+            BattleUnitState actor = battle.Allies[0];
+            battle.SelectAlly(actor);
+            Require(battle.BeginAction(BattleActionKind.Standby), "The actual standby could not begin the victory fixture.");
+            if (battle.Phase == BattlePhase.SelectingTarget) battle.SelectTarget(target);
+            Require(battle.Phase == BattlePhase.Victory, "The real standby did not settle the last one-HP enemy.");
+        }
+
+        private static BattleTransitionView Transition(BattleView view) => view.GetComponentInChildren<BattleTransitionView>(true);
+        private static string BannerTitle(BattleView view) => Read<Text>(Transition(view), "title").text;
+        private static CanvasGroup BannerGroup(BattleView view) => Read<CanvasGroup>(Transition(view), "bannerGroup");
+        private static float CardAlpha(CharacterCardView card)
+        {
+            CanvasGroup group = card.GetComponent<CanvasGroup>();
+            return group == null ? 1f : group.alpha;
+        }
+
+        private static string EnemyState(BattleController battle)
+        {
+            string state = string.Empty;
+            foreach (BattleUnitState enemy in battle.Enemies)
+                state += enemy.CurrentHealth + ":" + enemy.CurrentArmor + ":" + enemy.NextIntentKind + ":" + enemy.NextIntentAmount + ";";
+            return state;
+        }
+
+        private static T Read<T>(object owner, string field)
+        {
+            FieldInfo info = owner.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic);
+            Require(info != null, "Verification field is missing: " + field);
+            return (T)info.GetValue(owner);
+        }
+
+        private static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException("BattlePresentationChecks: " + message);
+        }
+    }
+}
+#endif

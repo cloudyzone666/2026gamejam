@@ -31,18 +31,12 @@ namespace CardCards.EditorTools
         {
             Directory.CreateDirectory("Assets/Data/Equipment");
             AssetDatabase.Refresh();
-            EquipmentDefinition sword = Gear("IronSword", "精铁剑", EquipmentSlotKind.Handheld, 2, 1,
-                End(2, 0, 0, Damage(.5f, 3)), End(1, 0, 0, null, Damage(.5f, 2)), "剑锋与剑脊，适合不同的姿态。");
-            EquipmentDefinition leather = Gear("LeatherArmor", "皮甲", EquipmentSlotKind.Worn, 2, 1,
-                End(0, 4, 2), End(0, 8, 1), "轻便护具。转身时改变防护重心。");
-            EquipmentDefinition dagger = Gear("Dagger", "短匕", EquipmentSlotKind.Handheld, 1, 1,
-                End(1, 0, 0, Damage(.5f, 1)), End(2, 0, 0, null, Damage(.5f, 1)), "小巧的副手武器，可与另一件小型武器并排携带。");
-            EquipmentDefinition scales = Gear("ScaleArmor", "铁鳞甲", EquipmentSlotKind.Worn, 2, 1,
-                End(0, 2, 4), End(0, 4, 3), "铁鳞交叠，提供更坚实的防护。");
-            EquipmentDefinition charm = Gear("Charm", "护符", EquipmentSlotKind.Accessory, 1, 1,
-                End(0, 3, 0, Support(EffectKind.Heal, 2)), End(0, 2, 1, null, Support(EffectKind.Heal, 1)), "静置或旋转时，微弱的镜光修复持有者的伤口。");
-            EquipmentDefinition mark = Gear("WarMark", "战纹", EquipmentSlotKind.Accessory, 2, 1,
-                End(1, 0, 1, Support(EffectKind.GainArmor, 2)), End(2, 0, 0, null, Support(EffectKind.GainArmor, 3)), "随姿态改变的战纹，行动时凝聚护甲。");
+            Gear("IronSword", "精铁剑", EquipmentSlotKind.Handheld, 2, 0, 0);
+            Gear("LeatherArmor", "皮甲", EquipmentSlotKind.Worn, 0, 4, 2);
+            Gear("Dagger", "短匕", EquipmentSlotKind.Handheld, 1, 0, 0);
+            Gear("ScaleArmor", "铁鳞甲", EquipmentSlotKind.Worn, 0, 2, 4);
+            Gear("Charm", "护符", EquipmentSlotKind.Accessory, 0, 3, 0);
+            Gear("WarMark", "战纹", EquipmentSlotKind.Accessory, 1, 0, 1);
 
             const string battlePath = "Assets/Data/Battle/FourVsFour.asset";
             BattleDefinition battle = AssetDatabase.LoadAssetAtPath<BattleDefinition>(battlePath);
@@ -53,17 +47,17 @@ namespace CardCards.EditorTools
             }
             battle.allies = new[]
             {
-                Ally("无名剑客", 40, 6, 2, sword, leather),
-                Ally("无名剑客·影", 44, 4, 3, sword, leather),
-                Ally("无名剑客·三", 40, 6, 4, sword, leather),
-                Ally("无名剑客·四", 44, 4, 5, sword, leather)
+                Ally("无名剑客", 40, 6, 2),
+                Ally("无名剑客·影", 44, 4, 3),
+                Ally("无名剑客·三", 40, 6, 4),
+                Ally("无名剑客·四", 44, 4, 5)
             };
             battle.enemies = new[]
             {
                 Enemy("腐化史莱姆 A"), Enemy("腐化史莱姆 B"),
                 Enemy("腐化史莱姆 C"), Enemy("腐化史莱姆 D")
             };
-            battle.backpackEquipment = new[] { dagger, scales, charm, mark };
+            battle.backpackEquipment = Array.Empty<EquipmentDefinition>();
             EditorUtility.SetDirty(battle);
 
             CharacterCardView prefab = AuthorCard();
@@ -77,12 +71,11 @@ namespace CardCards.EditorTools
             Debug.Log("Four-actions scene, 4v4 definition, equipment and Inspector bindings saved.");
         }
 
-        private static AllyDefinition Ally(string name, int health, int armor, int range,
-            EquipmentDefinition sword, EquipmentDefinition leather)
+        private static AllyDefinition Ally(string name, int health, int armor, int range)
         {
             return new AllyDefinition { name = name, baseHealth = health, baseArmor = armor,
                 attackRange = range, frontTop = new FormDefinition(), frontBottom = FormDefinition.Guard(),
-                back = FormDefinition.Mirror(), startingEquipment = new[] { sword, leather } };
+                back = FormDefinition.Mirror(), startingEquipment = Array.Empty<EquipmentDefinition>() };
         }
 
         private static EnemyDefinition Enemy(string name)
@@ -90,26 +83,8 @@ namespace CardCards.EditorTools
             return new EnemyDefinition { name = name, maxHealth = 30, maxArmor = 2, attackRange = 4, intentDamage = new[] { 6, 6, 9 } };
         }
 
-        private static EffectDefinition Damage(float scaling, int amount)
-        {
-            return new EffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemySingle, scaling = scaling, amount = amount };
-        }
-
-        private static EffectDefinition Support(EffectKind kind, int amount)
-        {
-            return new EffectDefinition { kind = kind, target = EffectTarget.Self, scaling = 0f, amount = amount };
-        }
-
-        private static EquipmentEndDefinition End(int attack, int health, int armor,
-            EffectDefinition standby = null, EffectDefinition rotation = null)
-        {
-            return new EquipmentEndDefinition { attack = attack, health = health, armor = armor,
-                standby = standby == null ? Array.Empty<EffectDefinition>() : new[] { standby },
-                rotation = rotation == null ? Array.Empty<EffectDefinition>() : new[] { rotation } };
-        }
-
         private static EquipmentDefinition Gear(string id, string name, EquipmentSlotKind kind,
-            int width, int height, EquipmentEndDefinition top, EquipmentEndDefinition bottom, string description)
+            int attack, int health, int armor)
         {
             string path = "Assets/Data/Equipment/" + id + ".asset";
             EquipmentDefinition gear = AssetDatabase.LoadAssetAtPath<EquipmentDefinition>(path);
@@ -119,7 +94,7 @@ namespace CardCards.EditorTools
                 AssetDatabase.CreateAsset(gear, path);
             }
             gear.displayName = name; gear.kind = kind; gear.width = 1; gear.height = 1;
-            gear.canRotate = false; gear.top = top; gear.bottom = bottom; gear.description = description;
+            gear.canRotate = false; gear.attack = attack; gear.health = health; gear.armor = armor;
             EditorUtility.SetDirty(gear);
             return gear;
         }

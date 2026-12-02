@@ -36,6 +36,7 @@ namespace CardCards.Validation
                 checks.Add("Skill budget: shared effects charged once, 90–100% range, multiplier steps and over-budget rejection");
 
                 CheckProfessionTerms(controller, temporary, checks);
+                CheckSharedSingleTarget(controller, temporary, checks);
 
                 // This fixture explicitly excludes profession terms to isolate each new skill's stat source.
                 BattleUnitState actor = MakeActor();
@@ -195,7 +196,7 @@ namespace CardCards.Validation
                 EquipmentDefinition item = ScriptableObject.CreateInstance<EquipmentDefinition>();
                 temporary.Add(item);
                 item.contentId = "verification_blade";
-                item.top.standby = new[] { new EffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemySingle } };
+                item.attack = 2;
                 actor = MakeProfessionActor();
                 Require(actor.EquipmentGrids[0].TryAdd(new EquipmentInstance(item, "restored-item-id"), 0, 0, false, out _),
                     "Equipment could not be installed.");
@@ -208,8 +209,7 @@ namespace CardCards.Validation
                 controller.StartBattle();
                 controller.SelectAlly(actor);
                 controller.BeginAction(BattleActionKind.Standby);
-                controller.SelectTarget(controller.Enemies[0]); // shared profession/equipment target
-                controller.SelectTarget(controller.Enemies[0]); // skill target; profession kills it first
+                controller.SelectTarget(controller.Enemies[0]); // profession and skill share this single selection
                 Require(victories == 1 && controller.Phase == BattlePhase.Victory,
                     "Victory event was missing or repeated.");
                 Require(controller.BeginEncounter(new[] { Enemy(100) }) && ReferenceEquals(controller.Allies[0], actor) &&
@@ -218,12 +218,11 @@ namespace CardCards.Validation
                     actor.EquipmentGrids[0].Placements[0].Item.Id == "restored-item-id",
                     "Encounter entry recreated party, resources, inventory or skills.");
                 BattleActionPlan order = BattleActionResolver.BuildPlan(actor, BattleActionKind.Standby);
-                Require(order.Steps.Count == 3 && order.Steps[0].Source == actor.CurrentForm.name &&
-                    order.Steps[0].Value == 6 && !order.Steps[0].IsSkill &&
-                    order.Steps[1].Source == item.displayName && order.Steps[1].Value == 8 && !order.Steps[1].IsSkill &&
-                    order.Steps[2].IsSkill && order.Steps[2].Value == 6,
-                    "Profession, equipment and skill must all remain in that order with independent values.");
-                checks.Add("Profession-before-equipment-before-skill order, single victory event and encounter preservation of exact party/inventory/resource/skill identity");
+                Require(order.Steps.Count == 2 && order.Steps[0].Source == actor.CurrentForm.name &&
+                    order.Steps[0].Value == 8 && !order.Steps[0].IsSkill &&
+                    order.Steps[1].IsSkill && order.Steps[1].Value == 8,
+                    "Flat equipment attack must affect profession and skill values without creating an extra effect step.");
+                checks.Add("Flat equipment attack affects profession/skill values with no extra trigger; single victory event and exact party/inventory/resource/skill identity persist between encounters");
             }
             finally
             {
@@ -279,9 +278,6 @@ namespace CardCards.Validation
             Load(controller, actor, 200);
             controller.StartBattle();
             Submit(controller, actor, BattleActionKind.Flip, controller.Enemies[0]);
-            // The profession and skill have separate selections, both fixed before resolution.
-            Require(!actor.IsBack, "Flip resolved before all profession/skill targets were selected.");
-            controller.SelectTarget(controller.Enemies[0]);
             Require(actor.IsBack && controller.Enemies[0].CurrentHealth == 185,
                 "Front-to-back must combine mirror profession 7 and one current-front skill hit 8.");
             Require(controller.BeginEncounter(new[] { Enemy(200) }), "Could not begin combined return encounter.");
@@ -291,10 +287,48 @@ namespace CardCards.Validation
                 actor.IsBack, "Return planning must contain two front profession effects and one pre-flip skill effect.");
             controller.StartBattle();
             Submit(controller, actor, BattleActionKind.Flip, controller.Enemies[0]);
-            controller.SelectTarget(controller.Enemies[0]);
             Require(!actor.IsBack && controller.Enemies[0].CurrentHealth == 186,
                 "Returning front must combine sword 5, guard 3 and exactly one back-stat skill hit 6.");
             checks.Add("Empty slots retain actual Unity profession standby/rotation/flip; flip return executes two front terms and one equipped-skill hit");
+        }
+
+        private static void CheckSharedSingleTarget(BattleController controller, List<UnityEngine.Object> temporary,
+            List<string> checks)
+        {
+            SkillDefinition skill = MakeSkill(temporary, BattleActionKind.Rotate, EffectKind.Damage,
+                EffectTarget.EnemySingle, 1f);
+            BattleUnitState actor = MakeProfessionActor();
+            Require(actor.TryEquipSkill(skill, out _), "Could not equip combined rotation fixture.");
+            Load(controller, actor, 100);
+            controller.StartBattle();
+            BattleActionPlan plan = BattleActionResolver.BuildPlan(actor, BattleActionKind.Rotate);
+            Require(plan.Steps.Count == 2 && plan.TargetRules.Count == 1,
+                "Consecutive profession and single-target skill effects must request one target.");
+            controller.SelectAlly(actor);
+            Require(controller.BeginAction(BattleActionKind.Rotate), "Combined rotation did not start.");
+            controller.SelectTarget(controller.Enemies[0]);
+            Require(actor.IsRotated && controller.ActionPoints == 3 && controller.Enemies[0].CurrentHealth == 86,
+                "One target submission must resolve guard6 plus skill8, spend AP1 and rotate once.");
+            controller.SelectTarget(controller.Enemies[0]);
+            Require(controller.Enemies[0].CurrentHealth == 86 && controller.ActionPoints == 3,
+                "A later click must not submit the completed rotation again.");
+
+            skill.effects[0].targetCount = 2;
+            plan = BattleActionResolver.BuildPlan(actor, BattleActionKind.Rotate, (rule, kind) => 1);
+            Require(plan.TargetRules.Count == 2 && plan.Steps[0].TargetIndex != plan.Steps[1].TargetIndex,
+                "Explicit double-target skills must keep their own group even when only one target is available.");
+            skill.effects[0].targetCount = 1;
+            skill.effects = new[]
+            {
+                new SkillEffectDefinition { kind = EffectKind.Heal, target = EffectTarget.AllySingle, scaling = 1f },
+                new SkillEffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemySingle, scaling = 0.8f }
+            };
+            skill.triggers[0].effectIndices = new[] { 0, 1 };
+            plan = BattleActionResolver.BuildPlan(actor, BattleActionKind.Rotate);
+            Require(plan.TargetRules.Count == 3 && plan.TargetRules[0] == EffectTarget.EnemySingle &&
+                plan.TargetRules[1] == EffectTarget.AllySingle && plan.TargetRules[2] == EffectTarget.EnemySingle,
+                "Changing between enemy and ally selections must retain distinct ordered target segments.");
+            checks.Add("Profession plus single-target skill rotation shares one click and resolves once; explicit double-target and mixed-team segments retain their own selection groups");
         }
 
         private static void CheckEffectBeforeFormChange(BattleController controller, List<UnityEngine.Object> temporary,
@@ -368,7 +402,10 @@ namespace CardCards.Validation
         {
             var enemies = new EnemyDefinition[health.Length];
             for (int i = 0; i < health.Length; i++) enemies[i] = Enemy(health[i]);
-            Require(controller.RestoreParty(new[] { actor }, new InventoryGridState(5, 3, "Verification Backpack"), enemies),
+            // These skill checks exercise repeated rotations/flips in one turn; use four allies
+            // to give their isolation fixture four AP under the party-size rule.
+            Require(controller.RestoreParty(new[] { actor, MakeActor(), MakeActor(), MakeActor() },
+                new InventoryGridState(5, 3, "Verification Backpack"), enemies),
                 "Could not restore fixture party.");
         }
 

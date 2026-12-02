@@ -94,9 +94,7 @@ MonoBehaviour:
         target: 3
         amount: 1
         scaling: 1
-    startingEquipment:
-    - {fileID: 11400000, guid: 2cbdd4a0fcee35b489531185c0485f2c, type: 2}
-    - {fileID: 11400000, guid: c19f6b1c26731e6439be802db896cda3, type: 2}
+    startingEquipment: []
     equipmentSlots:
     - kind: 0
       width: 2
@@ -192,9 +190,7 @@ MonoBehaviour:
         target: 3
         amount: 1
         scaling: 1
-    startingEquipment:
-    - {fileID: 11400000, guid: 2cbdd4a0fcee35b489531185c0485f2c, type: 2}
-    - {fileID: 11400000, guid: c19f6b1c26731e6439be802db896cda3, type: 2}
+    startingEquipment: []
     equipmentSlots:
     - kind: 0
       width: 2
@@ -290,9 +286,7 @@ MonoBehaviour:
         target: 3
         amount: 1
         scaling: 1
-    startingEquipment:
-    - {fileID: 11400000, guid: 2cbdd4a0fcee35b489531185c0485f2c, type: 2}
-    - {fileID: 11400000, guid: c19f6b1c26731e6439be802db896cda3, type: 2}
+    startingEquipment: []
     equipmentSlots:
     - kind: 0
       width: 2
@@ -388,9 +382,7 @@ MonoBehaviour:
         target: 3
         amount: 1
         scaling: 1
-    startingEquipment:
-    - {fileID: 11400000, guid: 2cbdd4a0fcee35b489531185c0485f2c, type: 2}
-    - {fileID: 11400000, guid: c19f6b1c26731e6439be802db896cda3, type: 2}
+    startingEquipment: []
     equipmentSlots:
     - kind: 0
       width: 2
@@ -430,8 +422,4 @@ MonoBehaviour:
     maxArmor: 2
     attackRange: 4
     intentDamage: 060000000600000009000000
-  backpackEquipment:
-  - {fileID: 11400000, guid: d9a783500fac36a439bca8f614d59c60, type: 2}
-  - {fileID: 11400000, guid: 47f86c9f8cead2147b5c3bc6993f904e, type: 2}
-  - {fileID: 11400000, guid: 6b3babfb47ae8844d9964e42b51abf61, type: 2}
-  - {fileID: 11400000, guid: 5f278a3e6bfdab345b7a0321a5eaca42, type: 2}
+  backpackEquipment: []

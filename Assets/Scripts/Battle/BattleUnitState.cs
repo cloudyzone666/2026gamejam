@@ -52,7 +52,7 @@ namespace CardCards.Battle
         public IReadOnlyList<BuffDefinition> Buffs { get; }
         public IReadOnlyList<InventoryGridState> EquipmentGrids => equipmentGrids;
 
-        public BattleUnitState(AllyDefinition source, bool includeStartingEquipment = true, string instanceId = null)
+        public BattleUnitState(AllyDefinition source, bool includeStartingEquipment = false, string instanceId = null)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             SourceDefinition = source;
@@ -169,12 +169,6 @@ namespace CardCards.Battle
             if (!IsEnemy && !IsAlive) CurrentHealth = 1;
         }
 
-        public EquipmentEndDefinition GetEquipmentEnd(EquipmentInstance item)
-        {
-            if (item == null) return null;
-            return IsRotated ? item.Definition.bottom : item.Definition.top;
-        }
-
         public void RecalculateStats()
         {
             if (IsEnemy) return;
@@ -182,34 +176,28 @@ namespace CardCards.Battle
             int armorBonus = 0;
             foreach (EquipmentInstance item in GetEquippedItems())
             {
-                EquipmentEndDefinition end = GetEquipmentEnd(item);
-                if (end == null) continue;
-                healthBonus += end.health;
-                armorBonus += end.armor;
+                healthBonus += item.Definition.health;
+                armorBonus += item.Definition.armor;
             }
             Attack = GetAttack(CurrentForm);
             Defense = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialDefense * CurrentForm.defenseMultiplier));
             Support = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialSupport * CurrentForm.supportMultiplier));
-            MaxHealth = Mathf.Max(1, Mathf.FloorToInt((baseHealth + healthBonus) * CurrentForm.healthMultiplier));
-            MaxArmor = Mathf.Max(0, Mathf.FloorToInt((baseArmor + armorBonus) * CurrentForm.armorMultiplier));
+            // Equipment is added after form scaling so every form receives the same fixed bonus.
+            int formHealth = Mathf.Max(1, Mathf.FloorToInt(baseHealth * CurrentForm.healthMultiplier));
+            int formArmor = Mathf.Max(0, Mathf.FloorToInt(baseArmor * CurrentForm.armorMultiplier));
+            MaxHealth = Mathf.Max(1, formHealth + healthBonus);
+            MaxArmor = Mathf.Max(0, formArmor + armorBonus);
             CurrentHealth = Mathf.Min(CurrentHealth, MaxHealth);
             CurrentArmor = Mathf.Min(CurrentArmor, MaxArmor);
         }
 
         internal int GetAttack(FormDefinition form)
         {
-            return GetAttack(form, IsRotated);
-        }
-
-        internal int GetAttack(FormDefinition form, bool rotated)
-        {
             int bonus = 0;
             foreach (EquipmentInstance item in GetEquippedItems())
-            {
-                EquipmentEndDefinition end = rotated ? item.Definition.bottom : item.Definition.top;
-                if (end != null) bonus += end.attack;
-            }
-            return Mathf.Max(1, Mathf.FloorToInt((form.initialAttack + bonus) * form.attackMultiplier));
+                bonus += item.Definition.attack;
+            int formAttack = Mathf.Max(1, Mathf.FloorToInt(form.initialAttack * form.attackMultiplier));
+            return Mathf.Max(1, formAttack + bonus);
         }
 
         public bool CanEquipSkill(SkillDefinition skill, out string error)
@@ -310,11 +298,6 @@ namespace CardCards.Battle
         {
             if (IsBack) return 0;
             int total = SumDamage(CurrentForm.standby, Attack);
-            foreach (EquipmentInstance item in GetEquippedItems())
-            {
-                EquipmentEndDefinition end = GetEquipmentEnd(item);
-                if (end != null) total += SumDamage(end.standby, Attack);
-            }
             if (EquippedSkill != null)
                 foreach (SkillTriggerDefinition trigger in EquippedSkill.triggers)
                 {

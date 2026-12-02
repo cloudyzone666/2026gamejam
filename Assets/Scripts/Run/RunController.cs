@@ -42,7 +42,7 @@ namespace CardCards.Run
         }
         public string MenuMessage { get; private set; } = string.Empty;
         public string SaveStatusText => saveStatus;
-        private bool CanAdvance => initialized && !IsAtTitle && !IsPaused && !HasPendingSave;
+        private bool CanAdvance => initialized && !IsAtTitle && !IsPaused && !HasPendingSave && !battle.IsPresenting;
         public string SaveSummary
         {
             get
@@ -71,6 +71,7 @@ namespace CardCards.Run
             battle.BattleStarting += OnBattleStarting;
             battle.BattleEnded += OnBattleEnded;
             battle.PartyChanged += OnPartyChanged;
+            battleView.ResultPresentationComplete += OnResultPresentationComplete;
             view.Initialize(this);
             saveMenu.Initialize(this);
             initialized = true;
@@ -82,10 +83,18 @@ namespace CardCards.Run
         private void OnDestroy()
         {
             Application.wantsToQuit -= HandleWantsToQuit;
-            if (battle == null) return;
-            battle.BattleStarting -= OnBattleStarting;
-            battle.BattleEnded -= OnBattleEnded;
-            battle.PartyChanged -= OnPartyChanged;
+            if (battle != null)
+            {
+                battle.BattleStarting -= OnBattleStarting;
+                battle.BattleEnded -= OnBattleEnded;
+                battle.PartyChanged -= OnPartyChanged;
+            }
+            if (battleView != null) battleView.ResultPresentationComplete -= OnResultPresentationComplete;
+        }
+
+        private void OnResultPresentationComplete()
+        {
+            if (initialized && !IsAtTitle) view.Refresh();
         }
 
         public void StartNewRun(int? chosenSeed = null)
@@ -518,6 +527,7 @@ namespace CardCards.Run
             if (!initialized || HasPendingSave) return false;
             if (IsAtTitle) return true;
             if (!SaveCurrentForExit()) return false;
+            battleView.CancelTransitions();
             IsAtTitle = true;
             IsPaused = false;
             Progress = null;

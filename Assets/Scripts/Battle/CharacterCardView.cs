@@ -48,6 +48,12 @@ namespace CardCards.Battle
         private bool lastRotated;
         private float suppressClickUntil;
         private CardFormationLayout formation;
+        private bool defeatDissolveActive;
+        private float defeatDissolveProgress;
+        private Vector2 beforeDissolvePosition;
+        private float beforeDissolveAlpha;
+        private bool beforeDissolveRaycasts;
+        private bool beforeDissolveInteractable;
 
         public BattleUnitState Unit => unit;
         public bool IsDragging => dragGhost != null;
@@ -61,11 +67,14 @@ namespace CardCards.Battle
         public void OnPointerEnter(PointerEventData eventData)
         {
             if (formation != null && unit != null && unit.IsAlive) formation.SetHovered(this, true);
+            if (view != null && view.InfoPanel != null && unit != null && !unit.IsEnemy && unit.IsAlive && !IsDragging)
+                view.InfoPanel.PreviewCharacter(unit, this, eventData.position);
         }
 
         public void OnPointerExit(PointerEventData eventData)
         {
             if (formation != null) formation.SetHovered(this, false);
+            if (view != null && view.InfoPanel != null) view.InfoPanel.HidePreview(this);
         }
 
         public void Bind(BattleUnitState battleUnit, UnityAction<BattleUnitState> clickCallback, Font font)
@@ -270,6 +279,7 @@ namespace CardCards.Battle
         {
             if (eventData.button != PointerEventData.InputButton.Left || view == null || unit == null || unit.IsEnemy
                 || !view.CanReorderCards || !unit.IsAlive || view.IsDraggingEquipment) return;
+            if (view.InfoPanel != null) view.InfoPanel.CloseTooltip();
             GameObject ghostObject = Instantiate(gameObject, view.DragLayer, false);
             CharacterCardView ghostView = ghostObject.GetComponent<CharacterCardView>();
             ghostView.ClearBinding();
@@ -310,11 +320,52 @@ namespace CardCards.Battle
         {
             if (dragGhost != null) Destroy(dragGhost.gameObject);
             dragGhost = null;
-            if (sourceGroup != null) sourceGroup.alpha = 1f;
+            if (sourceGroup != null) sourceGroup.alpha = defeatDissolveActive ? 1f - defeatDissolveProgress : 1f;
+        }
+
+        /// <summary>The owning BattleView freezes formation layout during the victory disappearance.</summary>
+        public void SetDefeatDissolve(float progress)
+        {
+            if (sourceGroup == null) sourceGroup = GetComponent<CanvasGroup>();
+            if (sourceGroup == null) sourceGroup = gameObject.AddComponent<CanvasGroup>();
+            if (!defeatDissolveActive)
+            {
+                defeatDissolveActive = true;
+                beforeDissolvePosition = ((RectTransform)transform).anchoredPosition;
+                beforeDissolveAlpha = sourceGroup.alpha;
+                beforeDissolveRaycasts = sourceGroup.blocksRaycasts;
+                beforeDissolveInteractable = sourceGroup.interactable;
+                StopHitFeedback();
+            }
+            defeatDissolveProgress = Mathf.Clamp01(progress);
+            sourceGroup.alpha = beforeDissolveAlpha * (1f - defeatDissolveProgress);
+            sourceGroup.blocksRaycasts = false;
+            sourceGroup.interactable = false;
+            ((RectTransform)transform).anchoredPosition = beforeDissolvePosition
+                + new Vector2(22f * defeatDissolveProgress, 12f * defeatDissolveProgress);
+            CardPresentation presentation = GetComponent<CardPresentation>();
+            if (presentation != null) presentation.SetInteractionEnabled(false);
+        }
+
+        public void ResetDefeatDissolve()
+        {
+            if (!defeatDissolveActive) return;
+            defeatDissolveActive = false;
+            defeatDissolveProgress = 0f;
+            ((RectTransform)transform).anchoredPosition = beforeDissolvePosition;
+            if (sourceGroup != null)
+            {
+                sourceGroup.alpha = beforeDissolveAlpha;
+                sourceGroup.blocksRaycasts = beforeDissolveRaycasts;
+                sourceGroup.interactable = beforeDissolveInteractable;
+            }
+            CardPresentation presentation = GetComponent<CardPresentation>();
+            if (presentation != null) presentation.SetInteractionEnabled(true);
         }
 
         public void ClearBinding()
         {
+            ResetDefeatDissolve();
             CancelDrag();
             if (rotationRoutine != null) StopCoroutine(rotationRoutine);
             rotationRoutine = null;
@@ -348,6 +399,7 @@ namespace CardCards.Battle
         private void OnDisable()
         {
             if (formation != null) formation.SetHovered(this, false);
+            ResetDefeatDissolve();
             CancelDrag();
             StopHitFeedback();
         }

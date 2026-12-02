@@ -1,13 +1,16 @@
+using CardCards.Battle;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
 namespace CardCards.Run
 {
     // Pointer inspection leaves the existing Button.onClick recruitment intact.
-    public sealed class RecruitCardTooltipTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+    public sealed class RecruitCardTooltipTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IBookTooltipAnchor
     {
         private RunView view;
         private int choiceIndex;
+
+        public RectTransform TooltipAnchor => transform as RectTransform;
 
         public void Bind(RunView owner, int index)
         {

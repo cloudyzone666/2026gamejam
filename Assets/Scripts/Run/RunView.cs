@@ -48,6 +48,7 @@ namespace CardCards.Run
         private int lastDefense;
         private int lastSupport;
         private SkillDefinition lastSkill;
+        private bool lastResultPresentation;
 
         public bool MapVisible => mapPanel != null && mapPanel.activeSelf;
         public bool RewardsVisible => rewardPanel != null && rewardPanel.activeSelf;
@@ -88,7 +89,7 @@ namespace CardCards.Run
             newRunButton.onClick.AddListener(() => controller.SaveMenu.ConfirmNewRun());
             viewMapButton.onClick.AddListener(() =>
             {
-                if (controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Progress == null) return;
+                if (controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting || controller.Progress == null) return;
                 if (controller.Progress.stage == RunStage.Rewards) arrangingRewards = !arrangingRewards;
                 else inspectingMap = true;
                 Refresh();
@@ -104,6 +105,8 @@ namespace CardCards.Run
         private void Update()
         {
             if (controller == null || controller.BattleView == null) return;
+            // Cancellation (for example disabling the Canvas) intentionally emits no completion event.
+            if (lastResultPresentation != controller.BattleView.IsResultPresentationPlaying) Refresh();
             BattleUnitState inspected = controller.BattleView.InfoPanel.InspectedAlly;
             if (!ReferenceEquals(lastInspected, inspected) || inspected != null &&
                 (lastDefense != inspected.Defense || lastSupport != inspected.Support || lastSkill != inspected.EquippedSkill))
@@ -113,6 +116,7 @@ namespace CardCards.Run
         public void Refresh()
         {
             if (controller == null) return;
+            lastResultPresentation = controller.BattleView != null && controller.BattleView.IsResultPresentationPlaying;
             if (controller.Progress == null)
             {
                 mapPanel.SetActive(false);
@@ -123,14 +127,16 @@ namespace CardCards.Run
                 return;
             }
             RunProgress progress = controller.Progress;
-            bool map = progress.stage == RunStage.Map || inspectingMap;
-            bool recruiting = progress.stage == RunStage.Rewards && progress.rewards != null && !progress.rewards.IsRecruitmentComplete;
+            bool presentingResult = lastResultPresentation;
+            bool map = !presentingResult && (progress.stage == RunStage.Map || inspectingMap);
+            bool recruiting = !presentingResult && progress.stage == RunStage.Rewards && progress.rewards != null && !progress.rewards.IsRecruitmentComplete;
             if (!recruiting) CloseRecruitPreview();
             mapPanel.SetActive(map);
             recruitPanel.SetActive(recruiting);
-            rewardPanel.SetActive(progress.stage == RunStage.Rewards && !recruiting && !map && !arrangingRewards);
-            endingPanel.SetActive(progress.stage == RunStage.Won || progress.stage == RunStage.Lost);
-            viewMapButton.interactable = !recruiting && (progress.stage == RunStage.Preparation || progress.stage == RunStage.Rewards);
+            rewardPanel.SetActive(!presentingResult && progress.stage == RunStage.Rewards && !recruiting && !map && !arrangingRewards);
+            endingPanel.SetActive(!presentingResult && (progress.stage == RunStage.Won || progress.stage == RunStage.Lost));
+            if (presentingResult) detailsPanel.SetActive(false);
+            viewMapButton.interactable = !controller.Battle.IsPresenting && !recruiting && (progress.stage == RunStage.Preparation || progress.stage == RunStage.Rewards);
             Label(viewMapButton).text = progress.stage == RunStage.Rewards
                 ? (arrangingRewards ? "返回奖励" : "整理背包") : "查看地图";
             viewMapButton.transform.SetAsLastSibling();
@@ -138,7 +144,7 @@ namespace CardCards.Run
             messageText.text = controller.LastMessage;
             if (map) DrawMap();
             if (recruiting) RefreshRecruitment();
-            else if (progress.stage == RunStage.Rewards) RefreshRewards();
+            else if (!presentingResult && progress.stage == RunStage.Rewards) RefreshRewards();
             if (endingPanel.activeSelf)
                 endingText.text = progress.stage == RunStage.Won
                     ? $"通关\n{controller.Chapter.displayName}\n{progress.map.battleCount} 场战斗已完成"
@@ -246,7 +252,7 @@ namespace CardCards.Run
         public void PreviewRecruit(int index, UnityEngine.Object source, Vector2 position)
         {
             if (!RecruitmentVisible || controller == null || controller.Progress == null || recruitTooltip == null ||
-                controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
+                controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting) return;
             RunRewardState rewards = controller.Progress.rewards;
             if (controller.Progress.stage != RunStage.Rewards || rewards == null || rewards.IsRecruitmentComplete ||
                 index < 0 || index >= rewards.recruitOptions.Count) return;
@@ -268,22 +274,17 @@ namespace CardCards.Run
         public static string DescribeRecruit(AllyDefinition definition)
         {
             if (definition == null) return string.Empty;
-            // A detached preview uses the same starting equipment and stat rules as
-            // a recruited member, without changing the run's party or inventory.
-            var preview = new BattleUnitState(definition);
-            var equipment = new StringBuilder();
-            if (definition.startingEquipment != null)
-                foreach (EquipmentDefinition item in definition.startingEquipment)
-                    if (item != null) { if (equipment.Length > 0) equipment.Append("、"); equipment.Append(item.displayName); }
+            // A detached preview follows the same unequipped opening stats as a new recruit.
+            var preview = new BattleUnitState(definition, false);
             return $"正面职业：{definition.frontTop.name} / {definition.frontBottom.name}\n背面形态：{definition.back.name}\n\n"
                 + $"初始生命 {preview.MaxHealth}　初始护盾 {preview.MaxArmor}\n"
                 + $"攻击 {preview.Attack}　防御 {preview.Defense}　辅助 {preview.Support}\n射程 {preview.AttackRange}\n\n"
-                + $"初始装备：{(equipment.Length == 0 ? "无" : equipment.ToString())}\n技能：空槽\n\n点击角色卡加入队伍";
+                + "初始装备：无\n技能：空槽\n\n点击角色卡加入队伍";
         }
 
         private void SelectSkill(int index)
         {
-            if (controller == null || controller.Progress == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
+            if (controller == null || controller.Progress == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting) return;
             RunRewardState rewards = controller.Progress.rewards;
             if (rewards == null || rewards.skillResolved || index < 0 || index >= rewards.skillOptions.Count) return;
             selectedSkillId = rewards.skillOptions[index];
@@ -302,7 +303,8 @@ namespace CardCards.Run
                 EquipmentDefinition item = exists ? controller.Chapter.FindEquipment(rewards.equipmentOptions[i]) : null;
                 RefreshEquipmentRewardIcon(equipmentChoices[i], item);
                 if (item != null)
-                    Label(equipmentChoices[i]).text = $"{item.displayName} · {item.RarityName}\n{item.description}\n领取到共享背包";
+                    Label(equipmentChoices[i]).text = $"{item.displayName} · {item.RarityName}"
+                        + (item.StatBonusDescription.Length == 0 ? string.Empty : "\n" + item.StatBonusDescription);
             }
             for (int i = 0; i < skillChoices.Length; i++)
             {
@@ -398,7 +400,7 @@ namespace CardCards.Run
 
         private void ShowEquippedSkill()
         {
-            if (lastInspected == null || controller == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave) return;
+            if (lastInspected == null || controller == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting) return;
             detailsText.text = $"{lastInspected.Name}\n攻击 {lastInspected.Attack}　防御 {lastInspected.Defense}　辅助 {lastInspected.Support}\n\n"
                 + (lastInspected.EquippedSkill == null ? "技能槽为空。\n战后可从技能奖励中选择并装配一个技能。" : DescribeSkill(lastInspected.EquippedSkill, true));
             detailsPanel.SetActive(true);

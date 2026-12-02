@@ -36,6 +36,7 @@ namespace CardCards.Validation
             var originalOrder = new List<BattleUnitState>(controller.Allies);
             var originalPlacements = SnapshotPlacements(controller);
             BattleUnitState actor = originalOrder[0];
+            // The verification suite explicitly injects these items after checking the empty authored start.
             EquipmentInstance sword = FindNamed(actor.EquipmentGrids[0], "精铁剑");
             EquipmentInstance dagger = FindNamed(controller.Backpack, "短匕");
             EquipmentInstance warMark = FindNamed(controller.Backpack, "战纹");
@@ -79,6 +80,11 @@ namespace CardCards.Validation
                     inputDiagnostics);
 
                 yield return CardFormationChecks.Run(view, checks, mouse, keyboard);
+                TracePointer(view, mouse, CardFormationChecks.BattlefieldEmptyPoint(view),
+                    "formation fixture finished before independent action hover cleanup", inputDiagnostics);
+                // Formation blank clicks clear card pins, but that point can be inside the separate
+                // source-adjacent tooltip. Start the next independent fixture without that pinned detail.
+                view.InfoPanel.CloseTooltip();
 
                 BattleUnitState originalInspection = view.InfoPanel.InspectedAlly;
                 Vector2 emptyPoint = new Vector2(15f, Screen.height - 15f);
@@ -86,16 +92,30 @@ namespace CardCards.Validation
                 Require(!controller.CanBeginAction(BattleActionKind.Rotate, out string disabledReason) && !rotateButton.IsInteractable(),
                     "Preparation must keep rotation disabled.");
                 yield return Move(mouse, Center((RectTransform)rotateButton.transform));
+                string disabledHoverTrace = TracePointer(view, mouse, Center((RectTransform)rotateButton.transform),
+                    "disabled rotate hover", inputDiagnostics);
                 Require(view.InfoPanel.Tooltip.IsVisible && !view.InfoPanel.Tooltip.IsPinned &&
                     ReadField<UnityEngine.UI.Text>(view.InfoPanel.Tooltip, "bodyText").text.Contains(disabledReason),
-                    "Hovering a disabled painted action must explain why the action is unavailable.");
+                    "Hovering a disabled painted action must explain why the action is unavailable. " + disabledHoverTrace);
                 yield return Move(mouse, emptyPoint);
                 Require(!view.InfoPanel.Tooltip.IsVisible, "Action hover details did not close on pointer exit.");
                 checks.Add("Disabled painted action controls expose the controller's current unavailability reason on real pointer hover");
+                foreach (BattleUnitState ally in originalOrder)
+                {
+                    yield return Move(mouse, CardCenter(view, ally));
+                    Require(view.InfoPanel.HasCharacterTooltip && !view.InfoPanel.Tooltip.IsPinned &&
+                        ReferenceEquals(view.InfoPanel.InspectedAlly, originalInspection),
+                        "Ally hover must show temporary character details without changing the book page.");
+                    BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Real pointer ally hover");
+                    yield return Move(mouse, emptyPoint);
+                    Require(!view.InfoPanel.Tooltip.IsVisible, "Ally details remained after pointer exit.");
+                }
+                checks.Add("Real pointer hover over every ally shows temporary character details beside the complete card bounds without selecting it");
                 yield return Move(mouse, CardCenter(view, controller.Enemies[0]));
                 Require(view.InfoPanel.HasEnemyTooltip && !view.InfoPanel.Tooltip.IsPinned &&
                     ReferenceEquals(view.InfoPanel.InspectedAlly, originalInspection),
                     "Enemy hover must show temporary details without replacing the book's selected ally.");
+                BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Real pointer monster hover");
                 foreach (UnityEngine.UI.Graphic graphic in view.InfoPanel.Tooltip.GetComponentsInChildren<UnityEngine.UI.Graphic>(true))
                     Require(!graphic.raycastTarget, "Tooltip graphics must not intercept battle targets or equipment drops.");
                 CanvasGroup tooltipGroup = ReadField<RectTransform>(view.InfoPanel.Tooltip, "panel").GetComponent<CanvasGroup>();
@@ -107,6 +127,7 @@ namespace CardCards.Validation
                 Require(view.InfoPanel.HasEnemyTooltip && view.InfoPanel.Tooltip.IsPinned &&
                     ReferenceEquals(view.InfoPanel.InspectedAlly, originalInspection),
                     "Enemy click must pin its tooltip and preserve ally equipment inspection.");
+                BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Pinned monster details");
                 yield return Move(mouse, emptyPoint);
                 Require(view.InfoPanel.Tooltip.IsPinned, "Pinned details vanished when the pointer moved away.");
                 yield return PressKey(keyboard, Key.Escape);
@@ -260,6 +281,11 @@ namespace CardCards.Validation
             Keyboard currentKeyboard = Keyboard.current;
             RectTransform panel = ReadField<RectTransform>(view.InfoPanel.Tooltip, "panel");
             Vector2 observed = current == null ? Vector2.zero : current.position.ReadValue();
+            var hits = new List<RaycastResult>();
+            if (EventSystem.current != null)
+                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = requested }, hits);
+            string raycast = hits.Count == 0 ? "none" : hits[0].gameObject.name
+                + "/" + (hits[0].gameObject.transform.parent == null ? "root" : hits[0].gameObject.transform.parent.name);
             string message = "BookUI " + step + ": frame=" + Time.frameCount
                 + ", current=" + (current == null ? "none" : current.name + "#" + current.deviceId)
                 + ", injected=" + (injected == null ? "none" : injected.name + "#" + injected.deviceId)
@@ -272,6 +298,7 @@ namespace CardCards.Validation
                 + ", containsCurrent=" + RectTransformUtility.RectangleContainsScreenPoint(panel, observed, null)
                 + ", containsRequested=" + RectTransformUtility.RectangleContainsScreenPoint(panel, requested, null)
                 + ", visible=" + view.InfoPanel.Tooltip.IsVisible + ", pinned=" + view.InfoPanel.Tooltip.IsPinned
+                + ", raycastTop=" + raycast + ", raycastCount=" + hits.Count
                 + ", keyboard=" + (currentKeyboard == null ? "none" : currentKeyboard.name + "#" + currentKeyboard.deviceId);
             diagnostics?.Add(message);
             Debug.Log(message);
@@ -379,7 +406,7 @@ namespace CardCards.Validation
         {
             foreach (InventoryPlacement placement in grid.Placements)
                 if (placement.Item.Definition.displayName == name) return placement.Item;
-            throw new InvalidOperationException("UI checks need the initial item: " + name);
+            throw new InvalidOperationException("UI checks need an explicitly injected equipment fixture: " + name);
         }
 
         private static EquipmentItemView FindItem(BattleView view, EquipmentInstance item)

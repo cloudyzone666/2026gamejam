@@ -4,11 +4,13 @@ using UnityEngine.EventSystems;
 namespace CardCards.Battle
 {
     /// <summary>Enemy cards retain their action button while exposing nonblocking hover details.</summary>
-    public sealed class BookTooltipTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+    public sealed class BookTooltipTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IBookTooltipAnchor
     {
         private BattleInfoPanelView info;
         private BattleUnitState unit;
         private BattleActionKind? action;
+
+        public RectTransform TooltipAnchor => unit == null ? null : transform as RectTransform;
 
         public void Bind(BattleInfoPanelView panel, BattleUnitState target)
         {

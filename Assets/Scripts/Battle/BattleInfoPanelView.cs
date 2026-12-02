@@ -21,6 +21,7 @@ namespace CardCards.Battle
         private BattleView view;
         private BattleUnitState inspectedAlly;
         private BattleUnitState inspectedEnemy;
+        private BattleUnitState previewedAlly;
         private EquipmentInstance inspectedItem;
         private BattleActionKind? inspectedAction;
 
@@ -28,6 +29,11 @@ namespace CardCards.Battle
         public BookTooltipView Tooltip => tooltip;
         public bool HasItemTooltip => inspectedItem != null && tooltip != null && tooltip.IsVisible;
         public bool HasEnemyTooltip => inspectedEnemy != null && tooltip != null && tooltip.IsVisible;
+        public bool HasCharacterTooltip => previewedAlly != null && tooltip != null && tooltip.IsVisible;
+
+        // Result phases still allow reward-time equipment inspection after the presentation ends.
+        private bool CanInspect => view != null && view.Controller != null && !view.Controller.IsSuspended
+            && !view.IsTransitionPlaying && !view.IsDraggingEquipment;
 
         public void Initialize(BattleView battleView)
         {
@@ -49,6 +55,7 @@ namespace CardCards.Battle
             }
             if (inspectedItem != null && !ItemExists(inspectedItem)) CloseTooltip();
             if (inspectedEnemy != null && !Contains(view.Controller.Enemies, inspectedEnemy)) CloseTooltip();
+            if (previewedAlly != null && (!Contains(view.Controller.Allies, previewedAlly) || !previewedAlly.IsAlive)) CloseTooltip();
             unitNameText.text = inspectedAlly == null ? "请选择角色" : inspectedAlly.Name;
             healthValueText.text = inspectedAlly == null ? "—" : $"{inspectedAlly.CurrentHealth}/{inspectedAlly.MaxHealth}";
             attackValueText.text = inspectedAlly == null ? "—" : inspectedAlly.Attack.ToString();
@@ -63,6 +70,7 @@ namespace CardCards.Battle
             {
                 if (inspectedItem != null) tooltip.RefreshContent(inspectedItem.Definition.displayName, DescribeItem(inspectedItem));
                 else if (inspectedEnemy != null) tooltip.RefreshContent(inspectedEnemy.Name, DescribeEnemy(inspectedEnemy));
+                else if (previewedAlly != null) tooltip.RefreshContent(previewedAlly.Name, DescribeCharacter(previewedAlly));
                 else if (inspectedAction.HasValue) tooltip.RefreshContent(ActionName(inspectedAction.Value), DescribeAction(inspectedAction.Value));
             }
         }
@@ -79,7 +87,7 @@ namespace CardCards.Battle
 
         public void InspectUnit(BattleUnitState unit)
         {
-            if (unit == null) return;
+            if (unit == null || !CanInspect) return;
             if (unit.IsEnemy) ShowEnemy(unit, this, PointerPosition(), true);
             else
             {
@@ -92,6 +100,16 @@ namespace CardCards.Battle
         public void InspectItem(EquipmentInstance item) { ShowItem(item, this, PointerPosition(), true); }
         public void PreviewItem(EquipmentInstance item, Object source, Vector2 position) { ShowItem(item, source, position, false); }
         public void PreviewEnemy(BattleUnitState unit, Object source, Vector2 position) { ShowEnemy(unit, source, position, false); }
+        public void PreviewCharacter(BattleUnitState unit, Object source, Vector2 position)
+        {
+            if (unit == null || unit.IsEnemy || !unit.IsAlive || !CanInspect
+                || tooltip == null || tooltip.IsPinned) return;
+            previewedAlly = unit;
+            inspectedItem = null;
+            inspectedEnemy = null;
+            inspectedAction = null;
+            tooltip.Show(unit.Name, DescribeCharacter(unit), source, position, false, FindUnitRect(unit));
+        }
         public void HidePreview(Object source) { if (tooltip != null) tooltip.HidePreview(source); }
         public void ShowCharacterPage() { CloseTooltip(); Refresh(); }
 
@@ -99,35 +117,39 @@ namespace CardCards.Battle
         {
             inspectedItem = null;
             inspectedEnemy = null;
+            previewedAlly = null;
             inspectedAction = null;
             if (tooltip != null) tooltip.Close();
         }
 
         private void ShowItem(EquipmentInstance item, Object source, Vector2 position, bool pinned)
         {
-            if (item == null || view == null || view.IsDraggingEquipment || tooltip == null) return;
+            if (item == null || !CanInspect || tooltip == null) return;
             if (!pinned && tooltip.IsPinned) return;
             inspectedItem = item;
             inspectedEnemy = null;
+            previewedAlly = null;
             inspectedAction = null;
             tooltip.Show(item.Definition.displayName, DescribeItem(item), source, position, pinned);
         }
 
         private void ShowEnemy(BattleUnitState unit, Object source, Vector2 position, bool pinned)
         {
-            if (unit == null || view == null || view.IsDraggingEquipment || tooltip == null) return;
+            if (unit == null || !CanInspect || tooltip == null) return;
             if (!pinned && tooltip.IsPinned) return;
             inspectedEnemy = unit;
+            previewedAlly = null;
             inspectedItem = null;
             inspectedAction = null;
-            tooltip.Show(unit.Name, DescribeEnemy(unit), source, position, pinned);
+            tooltip.Show(unit.Name, DescribeEnemy(unit), source, position, pinned, FindUnitRect(unit));
         }
 
         public void PreviewAction(BattleActionKind action, Object source, Vector2 position)
         {
-            if (view == null || view.Controller == null || view.IsDraggingEquipment || tooltip == null || tooltip.IsPinned) return;
+            if (!CanInspect || tooltip == null || tooltip.IsPinned) return;
             inspectedAction = action;
             inspectedEnemy = null;
+            previewedAlly = null;
             inspectedItem = null;
             tooltip.Show(ActionName(action), DescribeAction(action), source, position, false);
         }
@@ -179,57 +201,28 @@ namespace CardCards.Battle
                 + $"下一步：{enemy.NextIntentDescription}" + distance;
         }
 
+        private string DescribeCharacter(BattleUnitState ally)
+        {
+            string skill = ally.EquippedSkill == null ? "空槽" : ally.EquippedSkill.displayName;
+            string standby = ally.HasUsedStandby ? "本回合已静置" : ally.HasChangedFormThisTurn ? "本回合已变换形态，无法静置" : "本回合可静置";
+            return $"生命 {ally.CurrentHealth}/{ally.MaxHealth}    护盾 {ally.CurrentArmor}/{ally.MaxArmor}\n"
+                + $"攻击 {ally.Attack}    防御 {ally.Defense}    辅助 {ally.Support}\n"
+                + $"位次 {view.Controller.GetLivingOrder(ally)}    射程 {ally.AttackRange}\n\n"
+                + $"当前形态：{ally.CurrentForm.name}\n"
+                + $"正面职业：{ally.FrontTop.name} / {ally.FrontBottom.name}\n背面形态：{ally.BackForm.name}\n\n"
+                + $"{standby}\n技能：{skill}";
+        }
+
+        private RectTransform FindUnitRect(BattleUnitState unit)
+        {
+            foreach (CharacterCardView card in view.GetComponentsInChildren<CharacterCardView>(true))
+                if (ReferenceEquals(card.Unit, unit)) return card.transform as RectTransform;
+            return null;
+        }
+
         private static string DescribeItem(EquipmentInstance instance)
         {
-            EquipmentDefinition item = instance.Definition;
-            var text = new StringBuilder();
-            text.AppendLine($"稀有度：{item.RarityName}");
-            BattleUnitState owner = instance.Grid == null ? null : instance.Grid.Owner;
-            text.AppendLine(owner == null ? "背包中，未生效" : $"{owner.Name} · {(owner.IsRotated ? "下端" : "上端")}生效");
-            AppendEnd(text, "上端", item.top);
-            AppendEnd(text, "下端", item.bottom);
-            if (!string.IsNullOrEmpty(item.description)) text.AppendLine(item.description);
-            text.Append("占一格 · 双击穿脱 · 拖动换装");
-            return text.ToString();
-        }
-
-        private static void AppendEnd(StringBuilder text, string label, EquipmentEndDefinition end)
-        {
-            if (end == null) return;
-            var stats = new StringBuilder();
-            AppendStat(stats, "攻击", end.attack);
-            AppendStat(stats, "生命", end.health);
-            AppendStat(stats, "护盾", end.armor);
-            string standby = DescribeEffects(end.standby);
-            string rotation = DescribeEffects(end.rotation);
-            if (stats.Length == 0 && standby.Length == 0 && rotation.Length == 0) return;
-            text.AppendLine(stats.Length > 0 ? $"{label}：{stats}" : label);
-            if (standby.Length > 0) text.AppendLine($"静置：{standby}");
-            if (rotation.Length > 0) text.AppendLine($"旋转：{rotation}");
-        }
-
-        private static void AppendStat(StringBuilder text, string label, int value)
-        {
-            if (value == 0) return;
-            if (text.Length > 0) text.Append(" / ");
-            text.Append($"{label} {Signed(value)}");
-        }
-
-        private static string DescribeEffects(EffectDefinition[] effects)
-        {
-            if (effects == null || effects.Length == 0) return string.Empty;
-            var text = new StringBuilder();
-            foreach (EffectDefinition effect in effects)
-            {
-                if (effect == null || (effect.amount == 0 && Mathf.Approximately(effect.scaling, 0f))) continue;
-                if (text.Length > 0) text.Append("；");
-                string verb = effect.kind == EffectKind.Damage ? "伤" : effect.kind == EffectKind.Heal ? "疗" : "盾";
-                string formula = Mathf.Approximately(effect.scaling, 0f) ? Mathf.Max(0, effect.amount).ToString()
-                    : Mathf.Approximately(effect.scaling, 1f) ? "攻击" : $"{effect.scaling:0.##}×攻击";
-                if (!Mathf.Approximately(effect.scaling, 0f) && effect.amount != 0) formula += Signed(effect.amount);
-                text.Append($"{TargetName(effect.target)}{verb} {formula}");
-            }
-            return text.ToString();
+            return instance.Definition.BonusDescription;
         }
 
         private static string TargetName(EffectTarget target)
@@ -243,8 +236,6 @@ namespace CardCards.Battle
                 default: return "敌方单体";
             }
         }
-
-        private static string Signed(int value) { return value >= 0 ? "+" + value : value.ToString(); }
 
         private static Vector2 PointerPosition()
         {

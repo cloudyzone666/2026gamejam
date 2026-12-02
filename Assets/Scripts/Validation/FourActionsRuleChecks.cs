@@ -21,6 +21,7 @@ namespace CardCards.Validation
             SetField(controller, "enemyActionDelay", 0f);
             try
             {
+                yield return CheckActionPointCapacity(controller, temporary, checks);
                 BattleDefinition formation = MakeBattle(temporary, 4, 4);
                 for (int i = 0; i < 4; i++) formation.allies[i].attackRange = i + 2;
                 Load(controller, formation);
@@ -35,7 +36,7 @@ namespace CardCards.Validation
                     !controller.CanReach(controller.Allies[0], controller.Enemies[2]) &&
                     controller.CanReach(controller.Allies[3], controller.Enemies[1]) &&
                     !controller.CanReach(controller.Allies[3], controller.Enemies[2]), "Per-character ranges were not enforced.");
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 Require(controller.Phase == BattlePhase.PlayerTurn && controller.ActionPoints == 4 &&
                     !controller.CanModifyEquipment, "Battle must start with four shared action points.");
                 BattleUnitState actor = controller.Allies[0];
@@ -83,15 +84,15 @@ namespace CardCards.Validation
 
                 BattleDefinition locking = MakeBattle(temporary, 2, 2);
                 Load(controller, locking);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 actor = controller.Allies[0];
                 Submit(controller, actor, BattleActionKind.Standby, controller.Enemies[0]);
                 controller.SelectAlly(actor);
-                Require(actor.HasUsedStandby && controller.ActionPoints == 4 &&
+                Require(actor.HasUsedStandby && controller.ActionPoints == 2 &&
                     !controller.CanBeginAction(BattleActionKind.Standby, out _) &&
                     !controller.CanBeginAction(BattleActionKind.Rotate, out _) &&
                     !controller.CanBeginAction(BattleActionKind.Flip, out _), "Standby must end that character's skills for this turn.");
-                Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 3 &&
+                Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 1 &&
                     controller.Phase == BattlePhase.Reorganizing, "A resting character must not block team reorganization.");
                 Require(controller.TryMoveAlly(actor, 1, out _) && controller.GetLivingOrder(actor) == 2,
                     "A resting character must remain movable during reorganization.");
@@ -100,12 +101,12 @@ namespace CardCards.Validation
                 yield return WaitForEnemy(controller);
                 controller.SelectAlly(actor);
                 Require(!actor.HasUsedStandby && controller.CanBeginAction(BattleActionKind.Standby, out _) &&
-                    controller.ActionPoints == 4, "A new turn must clear standby lock and refill AP.");
+                    controller.ActionPoints == 2, "A new turn must clear standby lock and refill AP.");
                 checks.Add("Free standby locks that character's skills, team reorganization still works, and new turns reset locks");
 
-                BattleDefinition forms = MakeBattle(temporary, 1, 2);
+                BattleDefinition forms = MakeBattle(temporary, 4, 2);
                 Load(controller, forms);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 actor = controller.Allies[0];
                 target = controller.Enemies[0];
                 Submit(controller, actor, BattleActionKind.Rotate, target);
@@ -125,28 +126,35 @@ namespace CardCards.Validation
                 checks.Add("Form health/armor clamps, no refill when maxima grow, insufficient-AP rejection, and rotated orientation restored from back");
 
                 EquipmentDefinition snapshotSword = MakeEquipment(temporary, "Snapshot sword", EquipmentSlotKind.Handheld, 2, 1);
-                snapshotSword.top.attack = 2;
-                snapshotSword.top.standby = new[] { Effect(EffectKind.Damage, EffectTarget.EnemySingle, 3, 0.5f) };
-                snapshotSword.bottom.attack = 1;
-                snapshotSword.bottom.rotation = new[] { Effect(EffectKind.Damage, EffectTarget.EnemySingle, 2, 0.5f) };
-                BattleDefinition snapshots = MakeBattle(temporary, 1, 2);
+                snapshotSword.attack = 2;
+                BattleDefinition snapshots = MakeBattle(temporary, 4, 2);
                 snapshots.allies[0].frontTop.initialAttack = 8;
                 snapshots.allies[0].frontTop.standby = new[] { Effect(EffectKind.Damage, EffectTarget.EnemySingle, -2) };
                 snapshots.allies[0].frontBottom.attackMultiplier = 0.9f;
                 snapshots.allies[0].startingEquipment = new[] { snapshotSword };
+                snapshots.backpackEquipment = new[] { snapshotSword };
                 Load(controller, snapshots);
-                controller.StartBattle();
                 actor = controller.Allies[0];
+                Require(actor.EquipmentGrids[0].Placements.Count == 0 && actor.Attack == 8,
+                    "New characters must ignore legacy starting equipment and begin unequipped.");
+                EquipmentInstance snapshotItem = controller.Backpack.Placements[0].Item;
+                Require(controller.TryAutoMoveEquipment(snapshotItem, controller.Backpack, actor, out _),
+                    "Snapshot fixture could not equip its item during preparation.");
+                BattlePresentationChecks.StartRuleFixture(controller);
                 target = controller.Enemies[0];
-                Require(actor.Attack == 10 && actor.StandbyDamage == 16, "Equipped opening attack/standby must be 10/16.");
+                Require(actor.Attack == 10 && actor.StandbyDamage == 8 &&
+                    BattleActionResolver.BuildPlan(actor, BattleActionKind.Standby).Steps.Count == 1 &&
+                    BattleActionResolver.BuildPlan(actor, BattleActionKind.Rotate).Steps.Count == 1 &&
+                    BattleActionResolver.BuildPlan(actor, BattleActionKind.Flip).Steps.Count == 1,
+                    "Equipment must add fixed attack without introducing extra action effects.");
                 beforeReturn = target.CurrentHealth;
                 Submit(controller, actor, BattleActionKind.Rotate, target);
-                Require(target.CurrentHealth == beforeReturn - 12 && actor.Attack == 4 && actor.IsRotated,
-                    "Rotation snapshot must use pre-turn equipment stats with lower profession/equipment triggers (12 damage, then attack4).");
+                Require(target.CurrentHealth == beforeReturn - 8 && actor.Attack == 5 && actor.IsRotated,
+                    "Rotation must use the lower profession plus the same fixed attack bonus (8 damage, then attack5).");
                 Submit(controller, actor, BattleActionKind.Rotate, target);
-                Require(target.CurrentHealth == beforeReturn - 21 && actor.Attack == 10 && !actor.IsRotated,
-                    "Second rotation must use the old lower equipment stats (9 damage, then attack10).");
-                checks.Add("Equipment/profession snapshot ordering, 16 standby preview, rotation damage12/9, and resulting attack4/10");
+                Require(target.CurrentHealth == beforeReturn - 18 && actor.Attack == 10 && !actor.IsRotated,
+                    "Returning rotation must keep the same fixed attack bonus (10 damage, then attack10).");
+                checks.Add("New characters start unequipped; equipment adds fixed attack with no extra action triggers; standby8 and rotation damage8/10 match previews");
 
                 BattleDefinition multiTarget = MakeBattle(temporary, 2, 2);
                 multiTarget.allies[0].frontTop.standby = new[]
@@ -156,7 +164,7 @@ namespace CardCards.Validation
                     Effect(EffectKind.GainArmor, EffectTarget.AllyAll, 3, 0f)
                 };
                 Load(controller, multiTarget);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 actor = controller.Allies[0];
                 actor.ApplyDamage(25); // Fixture precondition: armor0 and health95.
                 target = controller.Enemies[0];
@@ -175,7 +183,7 @@ namespace CardCards.Validation
                 controller.SelectTarget(target);
                 controller.SelectTarget(actor);
                 Require(controller.Phase == BattlePhase.PlayerTurn && target.CurrentHealth == beforeReturn - 10 &&
-                    actor.CurrentHealth == 100 && actor.CurrentArmor == 3 && actor.HasUsedStandby && controller.ActionPoints == 4,
+                    actor.CurrentHealth == 100 && actor.CurrentArmor == 3 && actor.HasUsedStandby && controller.ActionPoints == 2,
                     "Damage, ally heal, and whole-team armor must resolve only after all targets are selected.");
                 checks.Add("Mixed enemy/ally target selection is atomic; damage, heal, armor, and cancellation before final target");
 
@@ -190,7 +198,7 @@ namespace CardCards.Validation
                     Effect(EffectKind.Damage, EffectTarget.EnemySingle, 0)
                 };
                 Load(controller, noOverflow);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 target = controller.Enemies[0];
                 Submit(controller, controller.Allies[0], BattleActionKind.Standby, target);
                 Require(!target.IsAlive && controller.GetLivingOrder(target) == 0 &&
@@ -208,7 +216,7 @@ namespace CardCards.Validation
                 Require(controller.TryMoveAlly(fourth, 1, out _) && controller.GetLivingOrder(first) == 1 &&
                     controller.GetLivingOrder(fourth) == 2 && controller.GetLivingOrder(second) == 3 &&
                     controller.GetLivingOrder(third) == 4, "Moving a card must insert it while preserving other cards' order.");
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 Require(!controller.TryMoveAlly(first, 3, out _), "Ordinary combat must reject formation changes.");
                 controller.SelectAlly(first);
                 Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 3,
@@ -228,10 +236,9 @@ namespace CardCards.Validation
                 EquipmentDefinition singleGear = MakeEquipment(temporary, "Single survivor gear", EquipmentSlotKind.Accessory, 1, 1);
                 single.backpackEquipment = new[] { singleGear };
                 Load(controller, single);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 actor = controller.Allies[0];
                 target = controller.Enemies[0];
-                for (int i = 0; i < 3; i++) Submit(controller, actor, BattleActionKind.Rotate, target);
                 controller.SelectAlly(actor);
                 Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 0 &&
                     controller.Phase == BattlePhase.Reorganizing && controller.CanModifyEquipment,
@@ -246,10 +253,11 @@ namespace CardCards.Validation
                     "AP0 reorganization must wait for explicit exit before enemies act.");
                 controller.ExitReorganization();
                 yield return WaitForEnemy(controller);
-                Require(controller.Phase == BattlePhase.PlayerTurn && controller.TurnNumber == 2 && controller.ActionPoints == 4,
+                Require(controller.Phase == BattlePhase.PlayerTurn && controller.TurnNumber == 2 && controller.ActionPoints == 1,
                     "Exiting AP0 reorganization must advance through enemies to a new turn.");
                 checks.Add("Single-survivor equipment reorganization, AP0 waits for explicit exit, then enemy turn and AP refill");
 
+                yield return CheckPreparationEquipmentHealth(controller, temporary, checks);
                 yield return CheckEquipmentTransactions(controller, temporary, checks);
 
                 BattleDefinition enemyRange = MakeBattle(temporary, 2, 2);
@@ -258,7 +266,7 @@ namespace CardCards.Validation
                 enemyRange.enemies[1].attackRange = 1;
                 enemyRange.enemies[1].intentDamage = new[] { 1000, 1000 };
                 Load(controller, enemyRange);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 controller.EndPlayerTurn();
                 yield return WaitForEnemy(controller);
                 Require(controller.Phase == BattlePhase.PlayerTurn && controller.Allies[0].CurrentHealth == 100 &&
@@ -277,7 +285,7 @@ namespace CardCards.Validation
                     defeat.enemies[i].intentDamage = new[] { 10 };
                 }
                 Load(controller, defeat);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 controller.EndPlayerTurn();
                 yield return WaitForEnemy(controller);
                 Require(controller.Phase == BattlePhase.Defeat && !controller.Allies[0].IsAlive &&
@@ -292,7 +300,7 @@ namespace CardCards.Validation
                 BattleDefinition victory = MakeBattle(temporary, 1, 1);
                 victory.enemies[0].maxHealth = 1;
                 Load(controller, victory);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 Submit(controller, controller.Allies[0], BattleActionKind.Standby, controller.Enemies[0]);
                 Require(controller.Phase == BattlePhase.Victory && !controller.CanModifyEquipment,
                     "The final enemy death must immediately lock the victory state.");
@@ -314,6 +322,62 @@ namespace CardCards.Validation
             checks.Add("Original authored definition restored in finally; JSON unchanged and temporary fixtures destroyed");
         }
 
+        private static IEnumerator CheckActionPointCapacity(BattleController controller,
+            List<UnityEngine.Object> temporary, List<string> checks)
+        {
+            for (int count = 1; count <= 4; count++)
+            {
+                BattleDefinition sized = MakeBattle(temporary, count, 1);
+                Load(controller, sized);
+                Require(controller.MaxActionPoints == count && controller.ActionPoints == 0,
+                    "Preparation capacity must equal party size without granting AP before battle.");
+                BattlePresentationChecks.StartRuleFixture(controller);
+                Require(controller.ActionPoints == count && controller.MaxActionPoints == count,
+                    "Opening AP must equal the number of living allies.");
+                controller.SelectAlly(controller.Allies[0]);
+                if (count == 1)
+                {
+                    Require(!controller.CanBeginAction(BattleActionKind.Flip, out _),
+                        "A solo party with one AP must reject a two-AP flip.");
+                    Submit(controller, controller.Allies[0], BattleActionKind.Rotate, controller.Enemies[0]);
+                    Require(controller.ActionPoints == 0 && controller.Phase == BattlePhase.EnemyTurn,
+                        "Spending a solo party's only AP must end the player turn.");
+                }
+                else controller.EndPlayerTurn();
+                yield return WaitForEnemy(controller);
+                Require(controller.ActionPoints == count && controller.MaxActionPoints == count && controller.TurnNumber == 2,
+                    "A new turn must refill exactly to party size without carrying points over.");
+            }
+
+            BattleDefinition casualty = MakeBattle(temporary, 2, 1);
+            casualty.allies[0].baseHealth = 2;
+            casualty.allies[0].baseArmor = 0;
+            casualty.enemies[0].intentDamage = new[] { 2 };
+            Load(controller, casualty);
+            BattlePresentationChecks.StartRuleFixture(controller);
+            controller.EndPlayerTurn();
+            yield return WaitForEnemy(controller);
+            Require(controller.Allies.Count == 2 && !controller.Allies[0].IsAlive && controller.Allies[1].IsAlive &&
+                controller.MaxActionPoints == 1 && controller.ActionPoints == 1,
+                "A dead member retained in the party must not grant AP on the following turn.");
+
+            BattleDefinition recruitment = MakeBattle(temporary, 1, 1);
+            recruitment.enemies[0].maxHealth = 1;
+            Load(controller, recruitment);
+            BattlePresentationChecks.StartRuleFixture(controller);
+            Submit(controller, controller.Allies[0], BattleActionKind.Standby, controller.Enemies[0]);
+            BattlePresentationChecks.CompleteRuleFixture(controller);
+            controller.SetExternalEquipmentPermission(true);
+            Require(controller.Phase == BattlePhase.Victory && controller.TryRecruit(new AllyDefinition(), out _),
+                "Recruitment AP fixture could not add its second party member.");
+            Require(controller.MaxActionPoints == 2 && controller.BeginEncounter(recruitment.enemies),
+                "Recruiting a living member must immediately increase the next encounter's capacity.");
+            BattlePresentationChecks.StartRuleFixture(controller);
+            Require(controller.ActionPoints == 2 && controller.MaxActionPoints == 2,
+                "The next encounter must grant AP for the newly recruited member.");
+            checks.Add("AP capacity follows 1-4 living allies: exact opening/refill, solo flip rejection/AP0 advance, death exclusion, and recruitment growth");
+        }
+
         private static IEnumerator CheckAutomaticTargetRules(BattleController controller,
             List<UnityEngine.Object> temporary, List<string> checks)
         {
@@ -324,7 +388,7 @@ namespace CardCards.Validation
                 Effect(EffectKind.GainArmor, EffectTarget.Self, 4, 0f)
             };
             Load(controller, self);
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             BattleUnitState actor = controller.Allies[0];
             BattleUnitState companion = controller.Allies[1];
             actor.ApplyDamage(25); // Armor0, health95.
@@ -332,7 +396,7 @@ namespace CardCards.Validation
             controller.SelectAlly(actor);
             Require(controller.BeginAction(BattleActionKind.Standby) && controller.Phase == BattlePhase.PlayerTurn &&
                 actor.CurrentHealth == 98 && actor.CurrentArmor == 4 && actor.HasUsedStandby &&
-                companion.CurrentHealth == 85 && companion.CurrentArmor == 0 && controller.ActionPoints == 4,
+                companion.CurrentHealth == 85 && companion.CurrentArmor == 0 && controller.ActionPoints == 2,
                 "Self effects must resolve without target selection and must not affect another ally.");
             checks.Add("Self target: automatic heal/armor affects only the actor, commits standby once, and spends no AP");
 
@@ -343,7 +407,7 @@ namespace CardCards.Validation
                 Effect(EffectKind.GainArmor, EffectTarget.AllyAll, 3, 0f)
             };
             Load(controller, allAllies);
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             actor = controller.Allies[0];
             companion = controller.Allies[1];
             BattleUnitState dead = controller.Allies[2];
@@ -354,7 +418,7 @@ namespace CardCards.Validation
             Require(controller.BeginAction(BattleActionKind.Standby) && controller.Phase == BattlePhase.PlayerTurn &&
                 actor.CurrentHealth == 100 && actor.CurrentArmor == 3 && companion.CurrentHealth == 88 &&
                 companion.CurrentArmor == 3 && dead.CurrentHealth == 0 && dead.CurrentArmor == 0 && !dead.IsAlive &&
-                controller.Enemies[0].CurrentHealth == 1000 && controller.ActionPoints == 4,
+                controller.Enemies[0].CurrentHealth == 1000 && controller.ActionPoints == 2,
                 "AllyAll must include every living ally, cap healing at max health, and skip dead allies and enemies.");
             checks.Add("AllyAll target: automatic heal/armor reaches every living teammate, clamps health, and never revives or affects enemies");
 
@@ -367,7 +431,7 @@ namespace CardCards.Validation
             allEnemies.enemies[0].maxArmor = 2;
             allEnemies.enemies[1].maxArmor = 4;
             Load(controller, allEnemies);
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             actor = controller.Allies[0];
             controller.SelectAlly(actor);
             Require(controller.BeginAction(BattleActionKind.Standby) && controller.Phase == BattlePhase.PlayerTurn &&
@@ -375,14 +439,14 @@ namespace CardCards.Validation
                 controller.Enemies[1].CurrentHealth == 994 && controller.Enemies[1].CurrentArmor == 0 &&
                 controller.Enemies[2].CurrentHealth == 1000 && controller.Enemies[3].CurrentHealth == 1000 &&
                 controller.Allies[0].CurrentHealth == 100 && controller.Allies[1].CurrentHealth == 100 &&
-                controller.ActionPoints == 4 && actor.HasUsedStandby,
+                controller.ActionPoints == 2 && actor.HasUsedStandby,
                 "EnemyAll must automatically hit each reachable enemy once, apply armor individually, and exclude allies/out-of-range enemies.");
 
             BattleDefinition unreachable = MakeBattle(temporary, 4, 2);
             unreachable.allies[3].attackRange = 1;
             unreachable.allies[3].frontTop.standby = allEnemies.allies[0].frontTop.standby;
             Load(controller, unreachable);
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             actor = controller.Allies[3];
             controller.SelectAlly(actor);
             Require(!controller.CanBeginAction(BattleActionKind.Standby, out _) &&
@@ -414,22 +478,22 @@ namespace CardCards.Validation
                 controller.GetLivingOrder(second) == 2 && controller.GetLivingOrder(third) == 3 &&
                 controller.GetLivingOrder(dead) == 0 && controller.GetDistance(mover, enemy) == 1 &&
                 controller.CanReach(mover, enemy), "Preparation reorder after death did not update rank and reach.");
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             controller.SelectAlly(mover);
             Require(controller.CanBeginAction(BattleActionKind.Rotate, out _) &&
                 controller.BeginAction(BattleActionKind.Reorganize) &&
-                controller.TryMoveAlly(mover, 2, out _) && controller.ActionPoints == 3 &&
+                controller.TryMoveAlly(mover, 2, out _) && controller.ActionPoints == 2 &&
                 controller.GetLivingOrder(second) == 1 && controller.GetLivingOrder(third) == 2 &&
                 controller.GetLivingOrder(mover) == 3 && controller.GetLivingOrder(dead) == 0 &&
                 !controller.CanReach(mover, enemy),
                 "Reorganization after death must preserve survivors' order and update range without charging per move.");
             Require(!controller.TryMoveAlly(mover, 3, out _) && !controller.TryMoveAlly(dead, 0, out _) &&
                 controller.GetLivingOrder(second) == 1 && controller.GetLivingOrder(third) == 2 &&
-                controller.GetLivingOrder(mover) == 3 && controller.ActionPoints == 3,
+                controller.GetLivingOrder(mover) == 3 && controller.ActionPoints == 2,
                 "Dead-card or out-of-range-index moves must leave the compact formation and AP unchanged.");
             controller.ExitReorganization();
             controller.SelectAlly(mover);
-            Require(!controller.CanBeginAction(BattleActionKind.Rotate, out _) && controller.ActionPoints == 3 &&
+            Require(!controller.CanBeginAction(BattleActionKind.Rotate, out _) && controller.ActionPoints == 2 &&
                 controller.Enemies[0].CurrentHealth == 1000 && controller.Enemies[1].CurrentHealth == 1000,
                 "After a reorder moves the actor out of reach, damage actions must stop being available immediately.");
             checks.Add("Post-death reorder: dead ranks disappear, survivors preserve order, preparation/reorganization update range immediately, and invalid moves are atomic");
@@ -441,23 +505,23 @@ namespace CardCards.Validation
         {
             BattleDefinition definition = MakeBattle(temporary, 2, 2);
             Load(controller, definition);
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             BattleUnitState actor = controller.Allies[0];
             Submit(controller, actor, BattleActionKind.Rotate, controller.Enemies[0]);
-            Require(controller.ActionPoints == 3 && actor.HasChangedFormThisTurn && controller.TurnNumber == 1,
-                "Early-turn-end fixture must leave three unused action points.");
+            Require(controller.ActionPoints == 1 && actor.HasChangedFormThisTurn && controller.TurnNumber == 1,
+                "Early-turn-end fixture must leave one unused action point.");
             controller.EndPlayerTurn();
             Require(controller.Phase == BattlePhase.EnemyTurn && controller.ActionPoints == 0 && controller.TurnNumber == 1,
                 "Ending a turn early must immediately discard its unused action points.");
             controller.EndPlayerTurn();
             yield return WaitForEnemy(controller);
-            Require(controller.Phase == BattlePhase.PlayerTurn && controller.ActionPoints == 4 && controller.TurnNumber == 2 &&
+            Require(controller.Phase == BattlePhase.PlayerTurn && controller.ActionPoints == 2 && controller.TurnNumber == 2 &&
                 !actor.HasChangedFormThisTurn && !actor.HasUsedStandby,
-                "The next turn must refill to four rather than carry over unused points or duplicate the enemy turn.");
+                "The next turn must refill to the two living allies without carryover or a duplicate enemy turn.");
             Submit(controller, actor, BattleActionKind.Rotate, controller.Enemies[0]);
-            Require(controller.ActionPoints == 3 && controller.TurnNumber == 2,
-                "A new-turn action must spend from the refilled four-point pool.");
-            checks.Add("Early end turn: unused AP is discarded immediately, duplicate end is ignored, and next turn refills to four without carryover");
+            Require(controller.ActionPoints == 1 && controller.TurnNumber == 2,
+                "A new-turn action must spend from the refilled two-point pool.");
+            checks.Add("Early end turn: unused AP is discarded immediately, duplicate end is ignored, and next turn refills to living party size without carryover");
         }
 
         private static IEnumerator CheckEnemyTurnDisableResume(BattleController controller,
@@ -473,7 +537,7 @@ namespace CardCards.Validation
             {
                 // A real delay exposes both an uncommitted attack and a committed cursor checkpoint.
                 SetField(controller, "enemyActionDelay", 0.15f);
-                controller.StartBattle();
+                BattlePresentationChecks.StartRuleFixture(controller);
                 controller.EndPlayerTurn();
                 controller.enabled = false;
                 yield return null;
@@ -503,7 +567,7 @@ namespace CardCards.Validation
                     "Disabling after a committed hit must freeze damage, cursor, and enemy intents.");
                 controller.enabled = true;
                 yield return WaitForEnemy(controller);
-                Require(controller.Phase == BattlePhase.PlayerTurn && controller.TurnNumber == 2 && controller.ActionPoints == 4 &&
+                Require(controller.Phase == BattlePhase.PlayerTurn && controller.TurnNumber == 2 && controller.ActionPoints == 2 &&
                     controller.Allies[0].CurrentHealth == 100 && controller.Allies[0].CurrentArmor == 5 &&
                     controller.Allies[1].CurrentHealth == 100 && controller.Allies[1].CurrentArmor == 20 &&
                     controller.Enemies[0].NextIntentDamage == 30 && controller.Enemies[1].NextIntentDamage == 50 &&
@@ -518,13 +582,75 @@ namespace CardCards.Validation
             }
         }
 
+        private static IEnumerator CheckPreparationEquipmentHealth(BattleController controller,
+            List<UnityEngine.Object> temporary, List<string> checks)
+        {
+            EquipmentDefinition healthGear = MakeEquipment(temporary, "Health gear", EquipmentSlotKind.Worn, 1, 1);
+            healthGear.health = 20;
+            healthGear.armor = 10;
+            EquipmentDefinition attackGear = MakeEquipment(temporary, "Attack gear", EquipmentSlotKind.Handheld, 1, 1);
+            attackGear.attack = 2;
+            BattleDefinition definition = MakeBattle(temporary, 2, 1);
+            definition.backpackEquipment = new[] { healthGear, attackGear };
+            Load(controller, definition);
+            BattleUnitState actor = controller.Allies[0];
+            BattleUnitState recipient = controller.Allies[1];
+            EquipmentInstance healthItem = controller.Backpack.Placements[0].Item;
+            EquipmentInstance attackItem = controller.Backpack.Placements[1].Item;
+            actor.RestorePersistentState(37, 3, false, false, null);
+            Require(controller.TryAutoMoveEquipment(healthItem, controller.Backpack, actor, out _) &&
+                actor.MaxHealth == 120 && actor.CurrentHealth == 120 && actor.CurrentArmor == 3,
+                "Preparation health equipment must fill the new health cap without restoring armor.");
+            actor.ApplyDamage(23); // Consume armor3, then health20.
+            Require(controller.TryMoveEquipment(healthItem, healthItem.Grid, healthItem.Grid, 0, 0, false, out _) &&
+                actor.CurrentHealth == 100, "Dropping equipment back on its own slot must not heal.");
+            Require(controller.TryAutoMoveEquipment(attackItem, controller.Backpack, actor, out _) &&
+                actor.CurrentHealth == 100, "Non-health equipment must not heal in preparation.");
+            Require(controller.TryAutoMoveEquipment(healthItem, healthItem.Grid, actor, out _) &&
+                actor.CurrentHealth == 100 && actor.MaxHealth == 100,
+                "Unequipping must clamp to the lower cap without healing.");
+            actor.RestorePersistentState(37, 3, false, false, null);
+            Require(!controller.TryMoveEquipment(healthItem, healthItem.Grid, actor.EquipmentGrids[0], 0, 0, false, out _) &&
+                actor.CurrentHealth == 37, "Rejected equipment moves must not heal.");
+            Require(controller.TryMoveEquipment(healthItem, healthItem.Grid, actor.EquipmentGrids[1], 0, 0, false, out _) &&
+                actor.CurrentHealth == 120, "Dragging health equipment into preparation must fill health.");
+            recipient.RestorePersistentState(29, 2, false, false, null);
+            Require(controller.TryMoveEquipment(healthItem, healthItem.Grid, recipient.EquipmentGrids[1], 0, 0, false, out _) &&
+                recipient.CurrentHealth == 120 && recipient.CurrentArmor == 2 && actor.CurrentHealth == 100,
+                "Preparation transfers must fill only the receiving character and clamp the source.");
+            Require(controller.TryAutoMoveEquipment(healthItem, healthItem.Grid, recipient, out _),
+                "Could not unequip preparation health fixture.");
+            BattlePresentationChecks.StartRuleFixture(controller);
+            actor.RestorePersistentState(37, 3, false, false, null);
+            controller.SelectAlly(actor);
+            Require(controller.BeginAction(BattleActionKind.Reorganize) &&
+                controller.TryAutoMoveEquipment(healthItem, healthItem.Grid, actor, out _) &&
+                actor.MaxHealth == 120 && actor.CurrentHealth == 37 && actor.CurrentArmor == 3,
+                "Combat equipment must increase maxima without restoring current health or armor.");
+            Require(controller.TryAutoMoveEquipment(healthItem, healthItem.Grid, actor, out _),
+                "Could not unequip combat health fixture.");
+            controller.ExitReorganization();
+            controller.RestoreSettlementPhase(BattlePhase.Victory);
+            controller.SetExternalEquipmentPermission(true);
+            Require(controller.TryAutoMoveEquipment(healthItem, healthItem.Grid, actor, out _) &&
+                actor.MaxHealth == 120 && actor.CurrentHealth == 37,
+                "Reward inventory management must not receive the preparation heal.");
+            actor.RestorePersistentState(22, 1, false, false, null);
+            Require(actor.CurrentHealth == 22 && actor.MaxHealth == 120,
+                "Restoring saved equipment/health must not refill missing health.");
+            controller.SetExternalEquipmentPermission(false);
+            checks.Add("Health equipment heals to the new cap only on successful preparation equip/transfer; combat, rewards, restore, same-slot, non-health and rejected moves do not heal; armor never refills");
+            yield break;
+        }
+
         private static IEnumerator CheckEquipmentTransactions(BattleController controller,
             List<UnityEngine.Object> temporary, List<string> checks)
         {
             EquipmentDefinition sword = MakeEquipment(temporary, "Stat sword", EquipmentSlotKind.Handheld, 2, 1);
-            sword.top.attack = 2;
-            sword.top.health = 20;
-            sword.top.armor = 10;
+            sword.attack = 2;
+            sword.health = 20;
+            sword.armor = 10;
+            CheckUniformEquipmentBonuses(temporary, sword, checks);
             EquipmentDefinition spare = MakeEquipment(temporary, "Spare sword", EquipmentSlotKind.Handheld, 2, 1);
             BattleDefinition definition = MakeBattle(temporary, 2, 1);
             definition.allies[0].startingEquipment = new[] { sword };
@@ -535,15 +661,20 @@ namespace CardCards.Validation
             InventoryGridState hand = actor.EquipmentGrids[0];
             InventoryGridState worn = actor.EquipmentGrids[1];
             InventoryGridState bag = controller.Backpack;
-            EquipmentInstance item = hand.Placements[0].Item;
+            Require(hand.Placements.Count == 0 && actor.MaxHealth == 100 && actor.CurrentHealth == 100 &&
+                actor.MaxArmor == 20 && actor.CurrentArmor == 20,
+                "A fresh character must not receive configured starting equipment or its stat bonuses.");
+            var item = new EquipmentInstance(sword);
+            Require(hand.TryAdd(item, 0, 0, false, out _), "Equipment transaction fixture could not install its item.");
+            actor.RecalculateStats();
             EquipmentInstance spareItem = bag.Placements[0].Item;
             string id = item.Id;
             Require(bag.Width == 5 && bag.Height == 3, "The shared backpack must be five columns by three rows.");
             foreach (InventoryGridState slot in actor.EquipmentGrids)
                 Require(slot.IsEquipmentSlot && slot.Width == 1 && slot.Height == 1 && slot.Placements.Count <= 1,
                     "Every character equipment area must be a single typed slot.");
-            Require(actor.MaxHealth == 120 && actor.CurrentHealth == 120 && actor.MaxArmor == 30 && actor.CurrentArmor == 30,
-                "Starting equipment must be installed before current health/armor are filled.");
+            Require(actor.MaxHealth == 120 && actor.CurrentHealth == 100 && actor.MaxArmor == 30 && actor.CurrentArmor == 20,
+                "Low-level stat recalculation must increase maxima without restoring health or armor.");
             Require(!controller.TryMoveEquipment(item, hand, worn, 0, 0, false, out _) &&
                 !controller.TryMoveEquipment(item, hand, bag, 5, 0, false, out _) &&
                 !controller.TryMoveEquipment(item, hand, bag, 0, 0, false, out _) &&
@@ -551,7 +682,7 @@ namespace CardCards.Validation
                 !controller.TryAutoMoveEquipment(spareItem, bag, actor, out _),
                 "Type, bounds, collision, or occupied single-slot placement was accepted.");
             Require(item.Grid == hand && item.X == 0 && item.Y == 0 && !item.Rotated && hand.Placements.Count == 1 &&
-                bag.Placements.Count == 1 && spareItem.Grid == bag && actor.CurrentHealth == 120,
+                bag.Placements.Count == 1 && spareItem.Grid == bag && actor.CurrentHealth == 100,
                 "A rejected transaction changed, replaced, or lost equipment.");
             Require(!bag.TryAdd(item, 2, 0, false, out _), "The same item was added to two grids.");
             var foreign = new InventoryGridState(5, 3, "foreign");
@@ -568,22 +699,22 @@ namespace CardCards.Validation
                 "The last backpack cell must accept a legacy large/rotated item as one canonical cell.");
             Require(controller.TryAutoMoveEquipment(item, bag, actor, out _) && !item.Rotated && item.Grid == hand &&
                 item.Width == 1 && item.Height == 1 && hand.Placements.Count == 1 &&
-                actor.MaxHealth == 120 && actor.CurrentHealth == 100 && actor.MaxArmor == 30 && actor.CurrentArmor == 20,
-                "A legacy large item must equip in one slot without refilling stats.");
+                actor.MaxHealth == 120 && actor.CurrentHealth == 120 && actor.MaxArmor == 30 && actor.CurrentArmor == 20,
+                "A legacy large item must equip in one slot and fill health only during preparation.");
             Require(controller.TryMoveEquipment(item, hand, recipient.EquipmentGrids[0], 0, 0, true, out _) &&
-                actor.MaxHealth == 100 && recipient.MaxHealth == 120 && recipient.CurrentHealth == 100 && item.Id == id,
-                "Cross-character moves must recalculate both owners without duplicating or refilling the item.");
+                actor.MaxHealth == 100 && recipient.MaxHealth == 120 && recipient.CurrentHealth == 120 && item.Id == id,
+                "Cross-character preparation moves must recalculate both owners and fill only recipient health.");
             Require(controller.TryAutoMoveEquipment(item, recipient.EquipmentGrids[0], recipient, out _) && item.Grid == bag &&
                 !item.Rotated && item.Width == 1 && item.Height == 1 && item.Id == id,
                 "Unequipping must retain one cell and preserve identity, independent of legacy rotation.");
-            controller.StartBattle();
+            BattlePresentationChecks.StartRuleFixture(controller);
             Require(!controller.TryAutoMoveEquipment(item, bag, actor, out _) && item.Grid == bag,
                 "Ordinary combat must reject equipment edits.");
             controller.SelectAlly(actor);
             Require(controller.BeginAction(BattleActionKind.Reorganize) &&
                 controller.TryAutoMoveEquipment(item, bag, actor, out _), "Reorganization must authorize equipment edits.");
             controller.ExitReorganization();
-            checks.Add("5x3 backpack and typed equipment slots use one cell per item; legacy size/rotation is ignored, the last cell is usable, and equip/unequip preserves identity with stat clamps and no refill");
+            checks.Add("5x3 backpack and typed single slots preserve item identity, legacy footprints are ignored, unequip clamps, and preparation health equip fills health without restoring armor");
 
             EquipmentDefinition filler = MakeEquipment(temporary, "Backpack filler", EquipmentSlotKind.Accessory, 4, 3);
             BattleDefinition fullBag = MakeBattle(temporary, 1, 1);
@@ -592,7 +723,9 @@ namespace CardCards.Validation
             for (int index = 0; index < fullBag.backpackEquipment.Length; index++) fullBag.backpackEquipment[index] = filler;
             Load(controller, fullBag);
             hand = controller.Allies[0].EquipmentGrids[0];
-            item = hand.Placements[0].Item;
+            item = new EquipmentInstance(sword);
+            Require(hand.TryAdd(item, 0, 0, false, out _), "Full-backpack fixture could not install its item.");
+            controller.Allies[0].RecalculateStats();
             bag = controller.Backpack;
             Require(bag.Placements.Count == 15 && !controller.TryAutoMoveEquipment(item, hand, controller.Allies[0], out _) &&
                 item.Grid == hand && hand.Placements.Count == 1 && bag.Placements.Count == 15,
@@ -610,8 +743,10 @@ namespace CardCards.Validation
             actor = controller.Allies[0];
             recipient = controller.Allies[1];
             hand = actor.EquipmentGrids[0];
-            item = hand.Placements[0].Item;
-            controller.StartBattle();
+            item = new EquipmentInstance(sword);
+            Require(hand.TryAdd(item, 0, 0, false, out _), "Dead-owner fixture could not install its item.");
+            actor.RecalculateStats();
+            BattlePresentationChecks.StartRuleFixture(controller);
             controller.EndPlayerTurn();
             yield return WaitForEnemy(controller);
             Require(!actor.IsAlive && recipient.IsAlive && controller.GetLivingOrder(recipient) == 1,
@@ -622,6 +757,34 @@ namespace CardCards.Validation
                 "Equipment owned by a dead character must reject transfer without losing the item.");
             controller.ExitReorganization();
             checks.Add("Death compacts allies, one survivor can reorganize, and dead-owner equipment remains protected");
+        }
+
+        private static void CheckUniformEquipmentBonuses(List<UnityEngine.Object> temporary,
+            EquipmentDefinition equipment, List<string> checks)
+        {
+            BattleDefinition fixture = MakeBattle(temporary, 1, 1);
+            AllyDefinition source = fixture.allies[0];
+            source.startingEquipment = new[] { equipment };
+            source.frontTop.attackMultiplier = 1.25f;
+            source.frontBottom.attackMultiplier = 0.9f;
+            source.back.attackMultiplier = 1.75f;
+            var bare = new BattleUnitState(source);
+            var equipped = new BattleUnitState(source);
+            foreach (InventoryGridState grid in equipped.EquipmentGrids)
+                Require(grid.Placements.Count == 0, "Default character construction must leave every equipment slot empty.");
+            Require(equipped.EquipmentGrids[0].TryAdd(new EquipmentInstance(equipment), 0, 0, false, out _),
+                "Fixed equipment bonus fixture could not install its item.");
+            equipped.RecalculateStats();
+            for (int form = 0; form < 4; form++)
+            {
+                Require(equipped.Attack - bare.Attack == equipment.attack &&
+                    equipped.MaxHealth - bare.MaxHealth == equipment.health &&
+                    equipped.MaxArmor - bare.MaxArmor == equipment.armor,
+                    "Equipment bonuses must remain fixed after every form multiplier, rotation, flip, and return.");
+                if (form == 0) { bare.Rotate(); equipped.Rotate(); }
+                else if (form < 3) { bare.Flip(); equipped.Flip(); }
+            }
+            checks.Add("Default construction is unequipped; fixed equipment attack/health/armor bonuses stay identical across distinct form multipliers, rotation, back form, and flip return");
         }
 
         private static BattleDefinition MakeBattle(List<UnityEngine.Object> temporary, int allyCount, int enemyCount)
@@ -700,12 +863,15 @@ namespace CardCards.Validation
 
         private static IEnumerator WaitForEnemy(BattleController controller)
         {
+            // This suite verifies combat rules; finish only this explicitly started visual transition.
+            BattlePresentationChecks.CompleteRuleFixture(controller);
             float deadline = Time.realtimeSinceStartup + 10f;
             while (controller.Phase == BattlePhase.EnemyTurn || controller.Phase == BattlePhase.Resolving)
             {
                 Require(Time.realtimeSinceStartup < deadline, "Enemy turn did not finish within ten seconds.");
                 yield return null;
             }
+            BattlePresentationChecks.CompleteRuleFixture(controller);
         }
 
         private static void Load(BattleController controller, BattleDefinition definition)

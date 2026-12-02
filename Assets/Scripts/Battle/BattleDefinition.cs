@@ -91,12 +91,6 @@ namespace CardCards.Battle
                         return false;
                     }
                     if (!item.TryValidate(out error)) return false;
-                    if (!AreValidEffects(item.top.standby) || !AreValidEffects(item.top.rotation) ||
-                        !AreValidEffects(item.bottom.standby) || !AreValidEffects(item.bottom.rotation))
-                    {
-                        error = $"{item.displayName} 的效果配置无效。";
-                        return false;
-                    }
                 }
             error = string.Empty;
             return true;

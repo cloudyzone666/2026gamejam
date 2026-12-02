@@ -173,6 +173,7 @@ namespace CardCards.Validation
             BattleUnitState survivor = run.Battle.Allies[0];
             survivor.ApplyDamage(survivor.CurrentHealth + survivor.CurrentArmor - 1);
             run.Battle.StartBattle();
+            yield return BattlePresentationChecks.WaitForPresentation(run.BattleView);
             run.Battle.EndPlayerTurn();
             float deadline = Time.realtimeSinceStartup + 15f;
             while (run.Progress.stage == RunStage.Battle)
@@ -195,6 +196,7 @@ namespace CardCards.Validation
             battle.Allies[0].RestorePersistentState(battle.Allies[0].MaxHealth, battle.Allies[0].MaxArmor,
                 false, false, battle.Allies[0].EquippedSkill);
             battle.StartBattle();
+            yield return BattlePresentationChecks.WaitForPresentation(run.BattleView);
             battle.EndPlayerTurn();
             float deadline = Time.realtimeSinceStartup + 5f;
             while (battle.ActiveEnemy == null)
@@ -286,6 +288,7 @@ namespace CardCards.Validation
 
         private static void FinishBattle(BattleController battle)
         {
+            BattlePresentationChecks.CompleteRuleFixture(battle);
             Require(battle.Phase == BattlePhase.PlayerTurn, "Victory fixture requires a player turn.");
             BattleUnitState last = null;
             foreach (BattleUnitState enemy in battle.Enemies)
@@ -313,7 +316,8 @@ namespace CardCards.Validation
                         Require(target != null, "The victory fixture could not select a legal target.");
                         battle.SelectTarget(target);
                     }
-                    if (battle.Phase == BattlePhase.Victory) return;
+                    if (battle.Phase == BattlePhase.Victory)
+                    { BattlePresentationChecks.CompleteRuleFixture(battle); return; }
                 }
             }
             Require(false, "No real authored action settled the final one-HP enemy.");

@@ -30,18 +30,16 @@ namespace CardCards.Battle
             Func<EffectTarget, EffectKind, int> availableTargets = null)
         {
             var plan = new BattleActionPlan();
-            // Profession terms keep their original triggering form and precede equipment and skills.
+            // Profession terms keep their original triggering form and precede skills.
             switch (action)
             {
                 case BattleActionKind.Standby:
                     Add(plan, actor.CurrentForm.standby, actor.Attack, actor.CurrentForm.name);
-                    AddEquipment(plan, actor, action, actor.Attack);
                     break;
                 case BattleActionKind.Rotate:
                     FormDefinition lower = actor.IsRotated ? actor.FrontTop : actor.FrontBottom;
                     int lowerAttack = actor.GetAttack(lower);
                     Add(plan, lower.rotation, lowerAttack, lower.name);
-                    AddEquipment(plan, actor, action, lowerAttack);
                     break;
                 case BattleActionKind.Flip:
                     if (!actor.IsBack)
@@ -80,12 +78,23 @@ namespace CardCards.Battle
                         // Keep one impossible request when no target exists; the controller rejects it.
                         if (availableTargets != null)
                             step.TargetCount = Mathf.Max(1, Mathf.Min(step.TargetCount, availableTargets(step.Target, step.Kind)));
-                        step.TargetIndex = plan.TargetRules.Count;
-                        int group = step.TargetIndex;
-                        for (int target = 0; target < step.TargetCount; target++)
+                        BattleEffectStep previous = plan.Steps.Count > 0 ? plan.Steps[plan.Steps.Count - 1] : null;
+                        // Consecutive single-target profession/skill effects share one selection.
+                        // Explicit double-target effects retain their own distinct target group.
+                        if (effect.targetCount == 1 && previous != null && previous.Target == step.Target &&
+                            previous.TargetCount == 1 && previous.TargetIndex >= 0)
                         {
-                            plan.TargetRules.Add(step.Target);
-                            plan.TargetGroups.Add(group);
+                            step.TargetIndex = previous.TargetIndex;
+                        }
+                        else
+                        {
+                            step.TargetIndex = plan.TargetRules.Count;
+                            int group = step.TargetIndex;
+                            for (int target = 0; target < step.TargetCount; target++)
+                            {
+                                plan.TargetRules.Add(step.Target);
+                                plan.TargetGroups.Add(group);
+                            }
                         }
                     }
                     plan.Steps.Add(step);
@@ -124,20 +133,6 @@ namespace CardCards.Battle
                     step.TargetIndex = targetIndex;
                 }
                 previousRule = step.Target;
-            }
-        }
-
-        private static void AddEquipment(BattleActionPlan plan, BattleUnitState actor,
-            BattleActionKind action, int attack)
-        {
-            foreach (EquipmentInstance item in actor.GetEquippedItems())
-            {
-                EquipmentEndDefinition end = action == BattleActionKind.Rotate
-                    ? actor.IsRotated ? item.Definition.top : item.Definition.bottom
-                    : actor.GetEquipmentEnd(item);
-                if (end == null) continue;
-                Add(plan, action == BattleActionKind.Rotate ? end.rotation : end.standby,
-                    attack, item.Definition.displayName);
             }
         }
 

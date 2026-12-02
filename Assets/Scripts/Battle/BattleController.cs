@@ -21,6 +21,7 @@ namespace CardCards.Battle
         private int enemyCursor;
         private bool battleInitialized;
         private bool externalEquipmentPermission;
+        private int actionPoints;
         private BattleActionKind pendingAction;
         private BattleActionPlan pendingPlan;
 
@@ -29,10 +30,26 @@ namespace CardCards.Battle
         public event Action PartyChanged;
         public bool IsInitialized => battleInitialized;
         public bool IsSuspended { get; private set; }
+        public bool IsPresenting => view != null && view.IsTransitionPlaying;
 
         public BattlePhase Phase { get; private set; } = BattlePhase.Resolving;
         public int TurnNumber { get; private set; }
-        public int ActionPoints { get; private set; }
+        public int ActionPoints
+        {
+            get => Mathf.Min(actionPoints, MaxActionPoints);
+            private set => actionPoints = Mathf.Clamp(value, 0, MaxActionPoints);
+        }
+        // Fallen party members stay in allies for persistence, but grant no action points.
+        public int MaxActionPoints
+        {
+            get
+            {
+                int count = 0;
+                foreach (BattleUnitState ally in allies)
+                    if (ally.IsAlive) count++;
+                return count;
+            }
+        }
         // List order is the formation. Dead units remain identifiable and do not occupy a living rank.
         public IReadOnlyList<BattleUnitState> Allies => allies;
         public IReadOnlyList<BattleUnitState> Enemies => enemies;
@@ -40,7 +57,7 @@ namespace CardCards.Battle
         public BattleUnitState ActiveEnemy { get; private set; }
         public string LastMessage { get; private set; } = string.Empty;
         public InventoryGridState Backpack { get; private set; }
-        public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized && !IsSuspended &&
+        public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized && !IsSuspended && !IsPresenting &&
             (Phase == BattlePhase.Preparation || Phase == BattlePhase.Reorganizing ||
                 externalEquipmentPermission && Phase == BattlePhase.Victory);
         public IReadOnlyList<string> RecentLogs => recentLogs;
@@ -97,7 +114,7 @@ namespace CardCards.Battle
 
         public void SelectAlly(BattleUnitState ally)
         {
-            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || ally == null || !allies.Contains(ally) || !ally.IsAlive ||
+            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || IsPresenting || ally == null || !allies.Contains(ally) || !ally.IsAlive ||
                 (Phase != BattlePhase.PlayerTurn && Phase != BattlePhase.Preparation && Phase != BattlePhase.Reorganizing)) return;
             SelectedAlly = ally;
             LastMessage = ally.HasUsedStandby ? $"{ally.Name} 本回合已收手，仍可查看信息。" : $"已选择 {ally.Name}。";
@@ -198,11 +215,12 @@ namespace CardCards.Battle
             BattleStarting?.Invoke();
             if (IsSuspended) return;
             externalEquipmentPermission = false;
-            ActionPoints = 4;
+            ActionPoints = MaxActionPoints;
             TurnNumber = 1;
             foreach (BattleUnitState ally in allies) ally.ResetTurn();
             Phase = BattlePhase.PlayerTurn;
-            Log("战斗开始：我方回合，行动点 4 / 4。");
+            Log($"战斗开始：我方回合，行动点 {ActionPoints} / {MaxActionPoints}。");
+            view?.BeginTurnPresentation(Phase);
             RefreshView();
         }
 
@@ -216,6 +234,7 @@ namespace CardCards.Battle
             ActionPoints = 0;
             Phase = BattlePhase.EnemyTurn;
             Log("敌方回合。");
+            view?.BeginTurnPresentation(Phase);
             RefreshView();
             enemyTurnRoutine = StartCoroutine(RunEnemyTurn());
         }
@@ -246,7 +265,7 @@ namespace CardCards.Battle
         // Recruitment appends one fresh instance; existing members and inventory are retained.
         public bool TryRecruit(AllyDefinition recruit, out string error)
         {
-            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || Phase != BattlePhase.Victory || !externalEquipmentPermission || allies.Count >= 4)
+            if (!isActiveAndEnabled || !battleInitialized || IsSuspended || IsPresenting || Phase != BattlePhase.Victory || !externalEquipmentPermission || allies.Count >= 4)
                 return Refuse("只能在战后招募，且队伍最多四人。", out error);
             if (recruit == null) return Refuse("招募角色配置不存在。", out error);
             BattleUnitState member;
@@ -331,6 +350,7 @@ namespace CardCards.Battle
             if (phase != BattlePhase.Victory && phase != BattlePhase.Defeat)
                 throw new ArgumentOutOfRangeException(nameof(phase), "结算只能恢复胜利或失败阶段。");
             if (!battleInitialized) throw new InvalidOperationException("请先恢复队伍，再恢复结算阶段。");
+            view?.CancelTransitions();
             if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
             enemyTurnRoutine = null;
             ClearPendingAction();
@@ -343,6 +363,7 @@ namespace CardCards.Battle
 
         private void PrepareEncounter(List<BattleUnitState> nextEnemies)
         {
+            view?.CancelTransitions();
             if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
             enemyTurnRoutine = null;
             enemies.Clear();
@@ -378,6 +399,7 @@ namespace CardCards.Battle
 
         private void InitializeBattle()
         {
+            view?.CancelTransitions();
             if (enemyTurnRoutine != null)
             {
                 StopCoroutine(enemyTurnRoutine);
@@ -431,6 +453,8 @@ namespace CardCards.Battle
         {
             // Always yield once so StartCoroutine has assigned its handle before completion is possible.
             yield return null;
+            // The announcement owns the screen before enemy intent or damage starts.
+            while (IsPresenting) yield return null;
             // A shield survives the player's attack window and expires before this side acts again.
             if (enemyCursor == 0)
                 foreach (BattleUnitState enemy in enemies) enemy.ClearTemporaryEnemyArmor();
@@ -483,10 +507,11 @@ namespace CardCards.Battle
             TurnNumber++;
             foreach (BattleUnitState ally in allies)
                 ally.ResetTurn();
-            ActionPoints = 4;
+            ActionPoints = MaxActionPoints;
             Phase = BattlePhase.PlayerTurn;
-            Log("我方新回合：行动点回满 4，行动标记已清空。");
+            Log($"我方新回合：行动点回满 {MaxActionPoints}，行动标记已清空。");
             enemyTurnRoutine = null;
+            view?.BeginTurnPresentation(Phase);
             RefreshView();
         }
 
@@ -514,6 +539,8 @@ namespace CardCards.Battle
             SelectedAlly = null;
             ActiveEnemy = null;
             ClearPendingAction();
+            // Begin synchronously before settlement listeners refresh or save the reward stage.
+            view?.BeginResultPresentation(Phase);
             BattleEnded?.Invoke(Phase);
             return true;
         }
@@ -573,10 +600,17 @@ namespace CardCards.Battle
         {
             if (!AuthorizeEquipmentGrid(source, out error) || !AuthorizeEquipmentGrid(destination, out error))
                 return OperationFailed(error, out error);
+            BattleUnitState recipient = destination.Owner;
+            int previousMaxHealth = recipient != null ? recipient.MaxHealth : 0;
             if (!InventoryGridState.TryTransfer(source, destination, item, x, y, rotated, out error))
                 return OperationFailed(error, out error);
             source.Owner?.RecalculateStats();
             if (!ReferenceEquals(source.Owner, destination.Owner)) destination.Owner?.RecalculateStats();
+            // Only a real health-cap increase from equipping during preparation restores health.
+            // Keep recalculation itself neutral for combat, form changes, unequipping and save restore.
+            if (Phase == BattlePhase.Preparation && recipient != null &&
+                !ReferenceEquals(source, destination) && recipient.MaxHealth > previousMaxHealth)
+                recipient.Heal(recipient.MaxHealth - recipient.CurrentHealth);
             Log($"{item.Definition.displayName} 已移至{destination.Name}。");
             PartyChanged?.Invoke();
             RefreshView();
@@ -831,7 +865,7 @@ namespace CardCards.Battle
 
         private bool CanAct(BattlePhase requiredPhase)
         {
-            return isActiveAndEnabled && battleInitialized && !IsSuspended && Phase == requiredPhase;
+            return isActiveAndEnabled && battleInitialized && !IsSuspended && !IsPresenting && Phase == requiredPhase;
         }
 
         private static BattleUnitState FirstAlive(List<BattleUnitState> units)

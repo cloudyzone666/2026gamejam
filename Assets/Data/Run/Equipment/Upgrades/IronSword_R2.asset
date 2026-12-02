@@ -20,24 +20,6 @@ MonoBehaviour:
   width: 1
   height: 1
   canRotate: 0
-  description: "\u5251\u950B\u4E0E\u5251\u810A\uFF0C\u9002\u5408\u4E0D\u540C\u7684\u59FF\u6001\u3002"
-  top:
-    attack: 3
-    health: 0
-    armor: 0
-    standby:
-    - kind: 0
-      target: 3
-      amount: 5
-      scaling: 0.5
-    rotation: []
-  bottom:
-    attack: 2
-    health: 0
-    armor: 0
-    standby: []
-    rotation:
-    - kind: 0
-      target: 3
-      amount: 3
-      scaling: 0.5
+  attack: 3
+  health: 0
+  armor: 0

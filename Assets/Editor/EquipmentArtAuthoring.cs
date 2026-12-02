@@ -70,8 +70,7 @@ namespace CardCards.EditorTools
                     upgrade.contentId = common.contentId + "_r" + tier;
                     upgrade.rarity = (EquipmentRarity)(tier - 1);
                     upgrade.icon = sprites["Variants/" + upgrade.name];
-                    ScaleEnd(upgrade.top, Multipliers[tier - 1]);
-                    ScaleEnd(upgrade.bottom, Multipliers[tier - 1]);
+                    ScaleBonuses(upgrade, Multipliers[tier - 1]);
                     rewards.Add(Store(upgrade, EquipmentRoot + "Upgrades/" + upgrade.name + ".asset"));
                 }
             }
@@ -95,23 +94,14 @@ namespace CardCards.EditorTools
             Debug.Log("Equipment rarity authoring saved: 30 reward definitions across five tiers; common stats and IDs retained. Helmet is spare; coin omitted.");
         }
 
-        private static void ScaleEnd(EquipmentEndDefinition end, float multiplier)
+        private static void ScaleBonuses(EquipmentDefinition equipment, float multiplier)
         {
-            end.attack = Scale(end.attack, multiplier);
-            end.health = Scale(end.health, multiplier);
-            end.armor = Scale(end.armor, multiplier);
-            ScaleEffects(end.standby, multiplier);
-            ScaleEffects(end.rotation, multiplier);
+            equipment.attack = Scale(equipment.attack, multiplier);
+            equipment.health = Scale(equipment.health, multiplier);
+            equipment.armor = Scale(equipment.armor, multiplier);
         }
 
         private static int Scale(int value, float multiplier) => value == 0 ? 0 : Mathf.CeilToInt(value * multiplier);
-
-        private static void ScaleEffects(EffectDefinition[] effects, float multiplier)
-        {
-            if (effects == null) return;
-            foreach (EffectDefinition effect in effects)
-                if (effect != null) effect.amount = Scale(effect.amount, multiplier);
-        }
 
         private static EquipmentDefinition Store(EquipmentDefinition temporary, string path)
         {

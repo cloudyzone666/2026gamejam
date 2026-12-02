@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using CardCards.Battle;
+using CardCards.Run;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -25,8 +26,18 @@ namespace CardCards.Validation
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartIfRequested()
         {
+            // AfterSceneLoad runs before scene Start methods: keep this standalone suite from
+            // initializing the run/save service or registering its battle callbacks.
+#if UNITY_EDITOR
+            if (Application.isEditor && UnityEditor.SessionState.GetBool("CardCards.BattleVerification.Running", false))
+            {
+                BattleVerificationSuite.IsolateBattleScene();
+                return;
+            }
+#endif
             if (Application.isEditor || Array.IndexOf(Environment.GetCommandLineArgs(), "--battle-smoke") < 0)
                 return;
+            BattleVerificationSuite.IsolateBattleScene();
             // The automated player may start without OS focus; normal launches keep authored settings.
             Application.runInBackground = true;
             new GameObject("Development Battle Verification").AddComponent<BattlePlayerSmoke>();
@@ -105,6 +116,22 @@ namespace CardCards.Validation
     /// <summary>Shared by the real Play Mode runner and the opt-in Windows player.</summary>
     public static class BattleVerificationSuite
     {
+        public static void IsolateBattleScene()
+        {
+            foreach (RunController run in UnityEngine.Object.FindObjectsOfType<RunController>(true))
+            {
+                Require(!run.IsInitialized, "Standalone battle verification must isolate the run before its Start method.");
+                if (run.View != null) run.View.gameObject.SetActive(false);
+                if (run.SaveMenu != null) run.SaveMenu.gameObject.SetActive(false);
+                if (run.BattleView != null)
+                {
+                    run.BattleView.gameObject.SetActive(true);
+                    run.BattleView.SuppressResultPanel = false;
+                }
+                run.gameObject.SetActive(false);
+            }
+        }
+
         private sealed class Context
         {
             public BattleController controller;
@@ -118,7 +145,13 @@ namespace CardCards.Validation
 
         public static IEnumerator Run(BattleVerificationReport report, string reportPath)
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-battle-rules-only") >= 0)
+            {
+                yield return RunRulesOnly(report);
+                yield break;
+            }
             var suspendedDevices = new List<InputDevice>();
+            var equipmentFixtures = new List<EquipmentDefinition>();
             Mouse previousMouse = Mouse.current;
             Keyboard previousKeyboard = Keyboard.current;
             InputSettings previousSettings = InputSystem.settings;
@@ -153,7 +186,7 @@ namespace CardCards.Validation
                 report.inputDiagnostics.Add("Suite input isolation persists until all checks/captures finish: suspendedNative="
                     + suspendedDevices.Count + ", mouse=" + mouse.name + "#" + mouse.deviceId
                     + ", keyboard=" + keyboard.name + "#" + keyboard.deviceId + ", background=" + settings.backgroundBehavior);
-                yield return RunIsolated(report, reportPath, mouse, keyboard);
+                yield return RunIsolated(report, reportPath, mouse, keyboard, equipmentFixtures);
             }
             finally
             {
@@ -165,11 +198,36 @@ namespace CardCards.Validation
                     if (device.added) InputSystem.EnableDevice(device);
                 if (previousMouse != null && previousMouse.added) previousMouse.MakeCurrent();
                 if (previousKeyboard != null && previousKeyboard.added) previousKeyboard.MakeCurrent();
+                foreach (EquipmentDefinition fixture in equipmentFixtures)
+                    UnityEngine.Object.Destroy(fixture);
                 UnityEngine.Object.Destroy(settings);
             }
         }
 
-        private static IEnumerator RunIsolated(BattleVerificationReport report, string reportPath, Mouse mouse, Keyboard keyboard)
+        private static IEnumerator RunRulesOnly(BattleVerificationReport report)
+        {
+            foreach (RunController run in UnityEngine.Object.FindObjectsOfType<RunController>(true))
+                Require(!run.IsInitialized && !run.gameObject.activeInHierarchy,
+                    "Rules-only battle verification requires isolation before the run/save service initializes.");
+            float deadline = Time.realtimeSinceStartup + 30f;
+            BattleController controller;
+            while ((controller = UnityEngine.Object.FindObjectOfType<BattleController>()) == null || !controller.IsInitialized)
+            {
+                Require(Time.realtimeSinceStartup < deadline, "Rules-only battle initialization timed out.");
+                yield return null;
+            }
+            Require(!controller.IsSuspended && controller.Phase == BattlePhase.Preparation,
+                "Rules-only checks require an active standalone battle in preparation.");
+            report.unityVersion = Application.unityVersion;
+            report.graphicsDevice = SystemInfo.graphicsDeviceType.ToString();
+            report.screenWidth = Screen.width;
+            report.screenHeight = Screen.height;
+            report.checks.Add("Standalone rules mode: run/menu disabled before Start; run save service and battle callbacks never initialized");
+            yield return FourActionsRuleChecks.Run(controller, report.checks);
+        }
+
+        private static IEnumerator RunIsolated(BattleVerificationReport report, string reportPath, Mouse mouse, Keyboard keyboard,
+            List<EquipmentDefinition> equipmentFixtures)
         {
             float deadline = Time.realtimeSinceStartup + 30f;
             BattleController controller;
@@ -180,6 +238,9 @@ namespace CardCards.Validation
             }
             var context = new Context { controller = controller, view = UnityEngine.Object.FindObjectOfType<BattleView>(), report = report, reportPath = reportPath, mouse = mouse, keyboard = keyboard };
             Require(context.view != null, "BattleView missing.");
+            // Standalone isolation disables the scene's run/menu before Start. The view's
+            // include-inactive lookup can still find that title owner; detach only this fixture.
+            SetField(context.view, "runController", null);
             report.unityVersion = Application.unityVersion;
             report.graphicsDevice = SystemInfo.graphicsDeviceType.ToString();
             report.screenWidth = Screen.width; report.screenHeight = Screen.height;
@@ -193,17 +254,20 @@ namespace CardCards.Validation
             yield return null;
             Canvas.ForceUpdateCanvases();
             VerifyFont(context); VerifyLayout(context, "allyContainer", 4); VerifyLayout(context, "enemyContainer", 4);
-            Require(controller.Backpack.Width == 5 && controller.Backpack.Height == 3 && controller.Backpack.Placements.Count == 4, "Starting 5x3 backpack invalid.");
+            Require(controller.Backpack.Width == 5 && controller.Backpack.Height == 3 && controller.Backpack.Placements.Count == 0, "Starting 5x3 backpack must be empty.");
             foreach (BattleUnitState ally in controller.Allies)
             {
-                Require(ally.EquipmentGrids.Count == 3 && ally.EquipmentGrids[0].Placements.Count == 1 && ally.EquipmentGrids[1].Placements.Count == 1, "Starting equipment missing.");
+                Require(ally.EquipmentGrids.Count == 3, "Character must retain three empty equipment slots.");
                 foreach (InventoryGridState slot in ally.EquipmentGrids)
-                    Require(slot.Width == 1 && slot.Height == 1 && slot.IsEquipmentSlot && slot.Placements.Count <= 1,
-                        "Character equipment must use three single-item slots.");
+                    Require(slot.Width == 1 && slot.Height == 1 && slot.IsEquipmentSlot && slot.Placements.Count == 0,
+                        "Character must start with three empty single-item slots.");
             }
             VerifyBookBindings(context);
             VerifyShieldBars(context);
             yield return Capture(context, "BookUI-01-preparation");
+            Check(context, "Authored battle starts with an empty backpack and no equipped items on any ally");
+            InstallEquipmentFixtures(context, equipmentFixtures);
+            yield return null;
 
             yield return FourActionsUiChecks.Run(controller, context.view, report.checks, report.inputDiagnostics);
             Require(ReferenceEquals(Mouse.current, mouse) && mouse.enabled,
@@ -258,7 +322,37 @@ namespace CardCards.Validation
             yield return PointerClick(context, CardButton(context, actor));
             Require(ReferenceEquals(controller.SelectedAlly, actor), "Pointer re-selection after cancellation did not restore the actor.");
             yield return PointerClick(context, context.Button("rotateButton"));
-            yield return PointerClick(context, CardButton(context, controller.Enemies[0]));
+            var rotationSkill = ScriptableObject.CreateInstance<SkillDefinition>();
+            try
+            {
+                rotationSkill.displayName = "单击旋转验证";
+                rotationSkill.effects = new[]
+                {
+                    new SkillEffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemySingle, scaling = 1f }
+                };
+                rotationSkill.triggers = new[]
+                {
+                    new SkillTriggerDefinition { action = BattleActionKind.Rotate, effectIndices = new[] { 0 } }
+                };
+                Require(actor.TryEquipSkill(rotationSkill, out _), "Could not install rotation pointer fixture.");
+                controller.CancelSelection();
+                yield return PointerClick(context, CardButton(context, actor));
+                yield return PointerClick(context, context.Button("rotateButton"));
+                BattleUnitState rotationTarget = controller.Enemies[0];
+                int healthBeforeRotation = rotationTarget.CurrentHealth;
+                int armorBeforeRotation = rotationTarget.CurrentArmor;
+                int expectedRotationDamage = 8 + actor.Attack;
+                yield return PointerClick(context, CardButton(context, rotationTarget));
+                Require(actor.IsRotated && controller.ActionPoints == 3 && controller.Phase == BattlePhase.PlayerTurn &&
+                    rotationTarget.CurrentHealth == healthBeforeRotation - Mathf.Max(0, expectedRotationDamage - armorBeforeRotation),
+                    "One enemy mouse click must resolve profession plus skill rotation and spend AP exactly once.");
+                Check(context, "One real enemy press/release resolves unnamed swordsman rotation with a single-target skill; profession and skill damage both apply and AP is spent once");
+            }
+            finally
+            {
+                actor.RestorePersistentState(actor.CurrentHealth, actor.CurrentArmor, actor.IsBack, actor.IsRotated, null);
+                UnityEngine.Object.Destroy(rotationSkill);
+            }
             Require(actor.IsRotated && controller.ActionPoints == 3, "Rotate failed through pointer input.");
             yield return new WaitForSecondsRealtime(.3f);
             VerifyShieldBars(context);
@@ -311,12 +405,16 @@ namespace CardCards.Validation
             Require(controller.Phase == BattlePhase.Victory, "Default 4v4 did not finish in victory.");
             yield return Capture(context, "BookUI-06-victory");
             yield return PointerClick(context, context.Button("restartButton"));
-            Require(controller.Phase == BattlePhase.Preparation && controller.Backpack.Placements.Count == 4 && !controller.Allies[0].IsRotated, "Restart did not reset equipment/preparation.");
+            Require(controller.Phase == BattlePhase.Preparation && controller.Backpack.Placements.Count == 0 && !controller.Allies[0].IsRotated, "Restart did not reset to empty equipment/preparation.");
+            foreach (BattleUnitState ally in controller.Allies)
+                foreach (InventoryGridState grid in ally.EquipmentGrids)
+                    Require(grid.Placements.Count == 0, "Restart retained equipment injected only for UI verification.");
             Require(context.view.AllyFormation.PinnedCard == null && context.view.EnemyFormation.PinnedCard == null,
                 "Restart must clear both card pins.");
             yield return PointerClick(context, CardButton(context, controller.Allies[0]));
             Require(context.view.AllyFormation.PinnedCard != null, "Ally death cleanup verification requires a pinned ally.");
             controller.StartBattle();
+            yield return BattlePresentationChecks.WaitForPresentation(context.view);
             for (int round = 0; controller.Phase != BattlePhase.Defeat && round < 80; round++)
             {
                 controller.EndPlayerTurn(); yield return WaitForEnemy(context);
@@ -330,6 +428,34 @@ namespace CardCards.Validation
             Check(context, "Full 4v4 victory, defeat and both restart paths restore initial state");
             Check(context, "Pinned enemy/ally deaths and restart release presentation pins without changing the battle model");
             RecordText(context);
+        }
+
+        private static void InstallEquipmentFixtures(Context context, List<EquipmentDefinition> fixtures)
+        {
+            // Equipment interaction checks supply their own runtime-only items; authored starts stay empty.
+            EquipmentDefinition sword = MakeEquipmentFixture(fixtures, "精铁剑", EquipmentSlotKind.Handheld, 2);
+            EquipmentDefinition dagger = MakeEquipmentFixture(fixtures, "短匕", EquipmentSlotKind.Handheld, 2);
+            EquipmentDefinition mark = MakeEquipmentFixture(fixtures, "战纹", EquipmentSlotKind.Accessory, 1);
+            BattleController controller = context.controller;
+            foreach (EquipmentDefinition definition in new[] { sword, dagger, mark })
+                Require(controller.TryGrantEquipment(definition, out string error), "Could not add UI fixture: " + error);
+            EquipmentInstance swordInstance = null;
+            foreach (InventoryPlacement placement in controller.Backpack.Placements)
+                if (ReferenceEquals(placement.Item.Definition, sword)) swordInstance = placement.Item;
+            Require(swordInstance != null && controller.TryAutoMoveEquipment(swordInstance, controller.Backpack,
+                controller.Allies[0], out _), "Could not equip the explicit UI sword fixture.");
+            Check(context, "Equipment pointer checks inject three runtime-only fixtures after verifying the authored empty start");
+        }
+
+        private static EquipmentDefinition MakeEquipmentFixture(List<EquipmentDefinition> fixtures,
+            string itemName, EquipmentSlotKind kind, int attack)
+        {
+            EquipmentDefinition result = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            result.displayName = itemName;
+            result.kind = kind;
+            result.attack = attack;
+            fixtures.Add(result);
+            return result;
         }
 
         private static void ChooseAllTargets(BattleController controller)
@@ -421,7 +547,7 @@ namespace CardCards.Validation
         private static IEnumerator WaitForEnemy(Context context)
         {
             float deadline = Time.realtimeSinceStartup + 15f;
-            while (context.controller.Phase == BattlePhase.EnemyTurn || context.controller.Phase == BattlePhase.Resolving)
+            while (context.controller.Phase == BattlePhase.EnemyTurn || context.controller.Phase == BattlePhase.Resolving || context.view.IsTransitionPlaying)
             {
                 Require(Time.realtimeSinceStartup < deadline, "Enemy turn timed out."); yield return null;
             }
@@ -436,6 +562,7 @@ namespace CardCards.Validation
 
         private static IEnumerator PointerClick(Context context, Button button)
         {
+            yield return BattlePresentationChecks.WaitForPresentation(context.view);
             Require(button != null && button.gameObject.activeInHierarchy && button.IsInteractable(),
                 "Pointer click target unavailable: target=" + (button == null ? "null" : button.name)
                 + ", active=" + (button != null && button.gameObject.activeInHierarchy)
@@ -471,6 +598,7 @@ namespace CardCards.Validation
             yield return null;
             yield return null;
             RecordInputDiagnostics(context, button, mouse, position, "release");
+            yield return BattlePresentationChecks.WaitForPresentation(context.view);
         }
 
         private static void RecordInputDiagnostics(Context context, Button button, Mouse mouse, Vector2 position, string step)

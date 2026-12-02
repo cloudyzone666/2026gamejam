@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using UnityEngine;
 
 namespace CardCards.Battle
@@ -18,12 +19,31 @@ namespace CardCards.Battle
         [HideInInspector] public int width = 1;
         [HideInInspector] public int height = 1;
         [HideInInspector] public bool canRotate;
-        [TextArea] public string description;
-        public EquipmentEndDefinition top = new EquipmentEndDefinition();
-        public EquipmentEndDefinition bottom = new EquipmentEndDefinition();
+        public int attack;
+        public int health;
+        public int armor;
 
         public string RarityName => EquipmentRarityStyle.Name(rarity);
         public Color RarityColor => EquipmentRarityStyle.Color(rarity);
+        public string StatBonusDescription
+        {
+            get
+            {
+                var text = new StringBuilder();
+                AppendStat(text, "攻击力", attack);
+                AppendStat(text, "生命", health);
+                AppendStat(text, "护甲", armor);
+                return text.ToString();
+            }
+        }
+        public string BonusDescription
+        {
+            get
+            {
+                string stats = StatBonusDescription;
+                return "稀有度：" + RarityName + (stats.Length == 0 ? string.Empty : "\n" + stats);
+            }
+        }
 
         public bool TryValidate(out string error)
         {
@@ -37,14 +57,17 @@ namespace CardCards.Battle
                 error = $"{displayName} 的装备部位或稀有度无效。";
                 return false;
             }
-            if (top == null || bottom == null)
-            {
-                error = $"{displayName} 必须配置上端与下端。";
-                return false;
-            }
-
             error = string.Empty;
             return true;
+        }
+
+        private static void AppendStat(StringBuilder text, string name, int value)
+        {
+            if (value == 0) return;
+            if (text.Length > 0) text.AppendLine();
+            text.Append(name).Append(' ');
+            if (value > 0) text.Append('+');
+            text.Append(value);
         }
     }
 
@@ -75,18 +98,8 @@ namespace CardCards.Battle
         }
     }
 
-    [Serializable]
-    public sealed class EquipmentEndDefinition
-    {
-        public int attack;
-        public int health;
-        public int armor;
-        public EffectDefinition[] standby = Array.Empty<EffectDefinition>();
-        public EffectDefinition[] rotation = Array.Empty<EffectDefinition>();
-    }
-
-    // Character orientation chooses the effective end. Inventory items always use one cell;
-    // legacy saved rotation never changes their footprint or combat effects.
+    // Inventory items always use one cell. Character form and legacy saved item rotation
+    // never change their footprint or fixed stat bonuses.
     public sealed class EquipmentInstance
     {
         public string Id { get; }

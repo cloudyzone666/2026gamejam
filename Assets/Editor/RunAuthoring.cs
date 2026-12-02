@@ -186,9 +186,9 @@ namespace CardCards.EditorTools
                 ApplyForm(ally.frontTop, document.classMapping);
                 ApplyForm(ally.frontBottom, document.classMapping);
                 ApplyForm(ally.back, document.classMapping);
-                ally.startingEquipment = MapEquipment(ally.startingEquipment, equipmentMap);
+                ally.startingEquipment = Array.Empty<EquipmentDefinition>();
             }
-            party.backpackEquipment = MapEquipment(party.backpackEquipment, equipmentMap);
+            party.backpackEquipment = Array.Empty<EquipmentDefinition>();
             if (!party.TryValidate(out string partyError)) throw new InvalidDataException(partyError);
             party = Store(party, PartyPath);
 
@@ -316,17 +316,6 @@ namespace CardCards.EditorTools
                 clone.canRotate = false;
                 result.Add(source, Store(clone, "Assets/Data/Run/Equipment/" + name + ".asset"));
             }
-            return result;
-        }
-
-        private static EquipmentDefinition[] MapEquipment(EquipmentDefinition[] source,
-            Dictionary<EquipmentDefinition, EquipmentDefinition> map)
-        {
-            if (source == null) return Array.Empty<EquipmentDefinition>();
-            var result = new EquipmentDefinition[source.Length];
-            for (int i = 0; i < source.Length; i++)
-                if (!map.TryGetValue(source[i], out result[i]))
-                    throw new InvalidOperationException("Party equipment is outside the six-item source pool.");
             return result;
         }
 

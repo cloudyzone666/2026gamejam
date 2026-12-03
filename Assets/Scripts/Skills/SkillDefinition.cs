@@ -40,6 +40,9 @@ namespace CardCards.Battle
         public bool applyVulnerable;
         public bool executeBonus;
         public bool excludeSelf;
+        [Tooltip("仅翻面时的自身护盾可授予一次镜反；下一次我方回合开始时到期。")]
+        public bool grantMirrorReflection;
+        [Min(0)] public int reflectionLimit;
         [Tooltip("旧资产兼容字段；新版祝福必须为 0。")]
         public int additionalRepeats;
     }

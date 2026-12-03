@@ -26,6 +26,9 @@ namespace CardCards.Battle
         private bool chargeInterrupted;
         private int empowerment;
         private int empowermentTurns;
+        private bool hasIntentOverride;
+        private EnemyIntentKind overriddenIntent;
+        private bool chargeWindowOpen;
 
         public string Name { get; }
         public string InstanceId { get; }
@@ -51,6 +54,8 @@ namespace CardCards.Battle
         public int ChargeDamage => chargeDamage;
         public int BreakThreshold => enemyDefinition == null ? 0 : enemyDefinition.breakThreshold;
         public int SupportBonus => enemyDefinition == null ? 0 : enemyDefinition.supportBonus;
+        public int MirrorReflectionLimit { get; private set; }
+        public bool HasMirrorReflection => MirrorReflectionLimit > 0;
         public EnemyArchetype Archetype => enemyDefinition == null ? EnemyArchetype.Legacy : enemyDefinition.archetype;
         public int StandbyDamage => IsEnemy ? 0 : GetStandbyDamage();
         public bool HasUsedStandby { get; private set; }
@@ -63,8 +68,8 @@ namespace CardCards.Battle
         public FormDefinition CurrentForm => IsEnemy ? null : IsBack ? BackForm : IsRotated ? FrontBottom : FrontTop;
         public bool IsAlive => CurrentHealth > 0;
         public bool UsesPressureBehavior => IsEnemy && usesPressureBehavior;
-        public EnemyIntentKind NextIntentKind => UsesPattern ? PatternKind : UsesPressureBehavior ? nextIntentKind : EnemyIntentKind.Attack;
-        public int NextIntentAmount => UsesPattern ? PatternAmount : !IsEnemy ? 0 : usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
+        public EnemyIntentKind NextIntentKind => hasIntentOverride ? overriddenIntent : UsesPattern ? PatternKind : UsesPressureBehavior ? nextIntentKind : EnemyIntentKind.Attack;
+        public int NextIntentAmount => hasIntentOverride ? OverrideAmount : UsesPattern ? PatternAmount : !IsEnemy ? 0 : usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
         public int NextIntentDamage => NextIntentKind == EnemyIntentKind.Attack ? NextIntentAmount : 0;
         public string NextIntentDescription => IntentDescription();
         public IReadOnlyList<EquipmentSlotDefinition> EquipmentSlots { get; }
@@ -135,15 +140,17 @@ namespace CardCards.Battle
             Buffs = Array.Empty<BuffDefinition>();
         }
 
-        internal void ApplyDamage(int damage)
+        // Return what the shield really absorbed, including when the remaining damage is lethal.
+        internal int ApplyDamage(int damage)
         {
-            if (!IsAlive || damage <= 0) return;
+            if (!IsAlive || damage <= 0) return 0;
             int absorbed = Mathf.Min(CurrentArmor, damage);
+            int healthDamage = Mathf.Min(CurrentHealth, damage - absorbed);
             CurrentArmor -= absorbed;
             CurrentHealth = Mathf.Max(0, CurrentHealth - (damage - absorbed));
-            if (IsCharging)
+            if (IsCharging && chargeWindowOpen)
             {
-                chargeDamage += damage - absorbed;
+                chargeDamage += healthDamage;
                 if (chargeDamage >= BreakThreshold && !chargeInterrupted)
                 {
                     chargeInterrupted = true;
@@ -152,6 +159,7 @@ namespace CardCards.Battle
             }
             if (UsesPattern && enemyDefinition.phasedBoss && !phaseTwo && CurrentHealth * 2 <= MaxHealth)
                 phaseTwoPending = true;
+            return absorbed;
         }
 
         internal void UseStandby() => HasUsedStandby = true;
@@ -163,6 +171,7 @@ namespace CardCards.Battle
             HasChangedFormThisTurn = false;
             HasUsedRotation = false;
             HasUsedFlip = false;
+            ClearMirrorReflection();
         }
 
         internal void Rotate()
@@ -212,7 +221,53 @@ namespace CardCards.Battle
         internal void AdvanceVulnerability() { if (vulnerabilityTurns > 0) vulnerabilityTurns--; }
         internal void Empower(int amount, int durationTurns = 2)
         { empowerment = Mathf.Max(empowerment, amount); empowermentTurns = durationTurns; }
-        internal void BeginCharge() { IsCharging = true; chargeDamage = 0; chargeInterrupted = false; }
+        internal void BeginCharge() { IsCharging = true; chargeWindowOpen = true; chargeDamage = 0; chargeInterrupted = false; }
+
+        internal void GrantMirrorReflection(int limit)
+        {
+            if (!IsEnemy && IsAlive && limit > 0) MirrorReflectionLimit = limit;
+        }
+
+        internal int ConsumeMirrorReflection(int absorbed)
+        {
+            if (absorbed <= 0 || !HasMirrorReflection) return 0;
+            int reflected = Mathf.Min(absorbed, MirrorReflectionLimit);
+            ClearMirrorReflection();
+            return reflected;
+        }
+
+        internal void ClearMirrorReflection() => MirrorReflectionLimit = 0;
+
+        // Lock the announced attack first. Reflected damage must not interrupt a hit already sent.
+        internal void CommitEnemyIntent()
+        {
+            if (NextIntentKind != EnemyIntentKind.Charge) chargeWindowOpen = false;
+        }
+
+        internal bool OverrideIntent(ref uint randomState)
+        {
+            if (!IsEnemy || !IsAlive) return false;
+            EnemyIntentKind previous = NextIntentKind;
+            bool interruptedRecovery = IsCharging && chargeInterrupted && previous == EnemyIntentKind.Recover;
+            var candidates = new List<EnemyIntentKind>();
+            EnemyIntentKind[] legal = UsesPattern ? PatternSequence : usesPressureBehavior
+                ? new[] { EnemyIntentKind.Attack, EnemyIntentKind.Defend } : new[] { EnemyIntentKind.Attack };
+            foreach (EnemyIntentKind candidate in legal)
+                if (candidate != previous && (!interruptedRecovery || candidate != EnemyIntentKind.Attack) && !candidates.Contains(candidate))
+                    candidates.Add(candidate);
+            // Legacy single-intent enemies still change visibly without repeatedly drawing.
+            EnemyIntentKind replacement = candidates.Count == 0 ? EnemyIntentKind.Defend :
+                candidates[BattleWheelRules.NextIndex(ref randomState, candidates.Count)];
+            hasIntentOverride = true;
+            overriddenIntent = replacement;
+            // A replacement cannot inherit a charged heavy attack or its old damage progress.
+            IsCharging = false;
+            chargeWindowOpen = false;
+            chargeDamage = 0;
+            chargeInterrupted = interruptedRecovery;
+            Attack = NextIntentDamage;
+            return replacement != previous;
+        }
 
         public void ReviveAfterBattle()
         {
@@ -321,14 +376,22 @@ namespace CardCards.Battle
         internal void AdvanceIntent()
         {
             if (!IsEnemy) return;
+            // Read the action actually performed, before removing its one-action override.
+            EnemyIntentKind performed = NextIntentKind;
+            bool carryCharge = IsCharging && performed == EnemyIntentKind.Charge;
+            if (!carryCharge)
+            {
+                IsCharging = false;
+                chargeWindowOpen = false;
+                chargeInterrupted = false;
+            }
+            hasIntentOverride = false;
             if (UsesPattern)
             {
-                if (IsCharging && PatternKind != EnemyIntentKind.Charge) IsCharging = false;
                 if (phaseTwoPending)
                 {
                     // An announced charge has already completed. Carry its interruption
                     // window into phase two's heavy attack instead of charging twice.
-                    bool carryCharge = IsCharging && PatternKind == EnemyIntentKind.Charge;
                     phaseTwo = true;
                     phaseTwoPending = false;
                     intentIndex = carryCharge ? 1 : 0;
@@ -341,39 +404,65 @@ namespace CardCards.Battle
             if (usesPressureBehavior)
             {
                 RollEnemyIntent();
+                Attack = NextIntentDamage;
                 return;
             }
             intentIndex = (intentIndex + 1) % intentDamage.Length;
             Attack = NextIntentDamage;
         }
 
+        private EnemyIntentKind[] PatternSequence
+        {
+            get
+            {
+                switch (Archetype)
+                {
+                    case EnemyArchetype.Striker:
+                        return new[] { EnemyIntentKind.Attack, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                    case EnemyArchetype.Guardian:
+                        return new[] { EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                    case EnemyArchetype.Support:
+                        return new[] { EnemyIntentKind.Attack, EnemyIntentKind.Empower, EnemyIntentKind.Recover };
+                    case EnemyArchetype.BossCommander:
+                        return phaseTwo
+                            ? new[] { EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Recover }
+                            : new[] { EnemyIntentKind.Protect, EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                    default:
+                        return phaseTwo
+                            ? new[] { EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover }
+                            : new[] { EnemyIntentKind.Attack, EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                }
+            }
+        }
+
         private EnemyIntentKind PatternKind
         {
             get
             {
-                EnemyIntentKind[] sequence;
-                switch (Archetype)
-                {
-                    case EnemyArchetype.Striker:
-                        sequence = new[] { EnemyIntentKind.Attack, EnemyIntentKind.Attack, EnemyIntentKind.Recover }; break;
-                    case EnemyArchetype.Guardian:
-                        sequence = new[] { EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover }; break;
-                    case EnemyArchetype.Support:
-                        sequence = new[] { EnemyIntentKind.Attack, EnemyIntentKind.Empower, EnemyIntentKind.Recover }; break;
-                    case EnemyArchetype.BossCommander:
-                        sequence = phaseTwo
-                            ? new[] { EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Recover }
-                            : new[] { EnemyIntentKind.Protect, EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
-                        break;
-                    default:
-                        sequence = phaseTwo
-                            ? new[] { EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover }
-                            : new[] { EnemyIntentKind.Attack, EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
-                        break;
-                }
+                EnemyIntentKind[] sequence = PatternSequence;
                 EnemyIntentKind kind = sequence[intentIndex % sequence.Length];
                 if (kind == EnemyIntentKind.Attack && IsCharging && chargeInterrupted) return EnemyIntentKind.Recover;
                 return kind;
+            }
+        }
+
+        private int OverrideAmount
+        {
+            get
+            {
+                switch (overriddenIntent)
+                {
+                    // A wheel replacement attack is always ordinary, including a striker's heavy slot.
+                    case EnemyIntentKind.Attack:
+                        return UsesPattern ? enemyDefinition.attackDamage + empowerment :
+                            usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
+                    case EnemyIntentKind.Defend:
+                    case EnemyIntentKind.Protect:
+                        return usesPressureBehavior ? pressureIntentAmount : enemyDefinition.shieldValue;
+                    case EnemyIntentKind.Empower: return enemyDefinition.supportBonus;
+                    case EnemyIntentKind.Charge: return enemyDefinition.heavyDamage + empowerment;
+                    default: return 0;
+                }
             }
         }
 
@@ -395,14 +484,18 @@ namespace CardCards.Battle
             }
         }
 
-        private string IntentDescription()
+        public string DescribeIntent(int attackMultiplier = 1) => IntentDescription(Mathf.Max(1, attackMultiplier));
+
+        private string IntentDescription(int attackMultiplier = 1)
         {
             string phase = phaseTwo ? "阶段二 · " : phaseTwoPending ? "当前意图结算后进入阶段二 · " :
                 enemyDefinition != null && enemyDefinition.phasedBoss ? "生命≤50%后转阶段（当前意图先结算） · " : string.Empty;
             switch (NextIntentKind)
             {
                 case EnemyIntentKind.Attack:
-                    return phase + "攻击前排 " + NextIntentAmount + (IsCharging ? $" · 打断 {chargeDamage}/{BreakThreshold}" : "");
+                    int effectiveDamage = (int)Math.Min(int.MaxValue, (long)NextIntentAmount * attackMultiplier);
+                    return phase + "攻击前排 " + effectiveDamage + (attackMultiplier > 1 ? "（暗语 ×2）" : "") +
+                        (IsCharging ? $" · 打断 {chargeDamage}/{BreakThreshold}" : "");
                 case EnemyIntentKind.Defend: return phase + $"自身护盾 +{NextIntentAmount}";
                 case EnemyIntentKind.Protect: return phase + $"保护最低血量同伴 · 护盾 +{NextIntentAmount}";
                 case EnemyIntentKind.Empower: return phase + $"强化最高攻击同伴 · 攻击 +{NextIntentAmount}（2次行动）";

@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0cdb25394af94c7f9c42f6092789899b, type: 3}
+  m_Name: blessing_mirror_reflection
+  m_EditorClassIdentifier:
+  contentId: blessing_mirror_reflection
+  displayName: "镜反"
+  description: "自身获得150%护盾力护盾和一次镜反：下次敌人攻击被护盾吸收时，向攻击者返还吸收量的伤害，最多12；下次我方回合开始时到期。"
+  requiredProfession:
+  rarity: 4
+  triggers:
+  - action: 2
+    effectIndices: 00000000
+  effects:
+  - kind: 2
+    target: 0
+    targetCount: 1
+    scaling: 1.5
+    amount: 0
+    requiresVulnerable: 0
+    applyVulnerable: 0
+    executeBonus: 0
+    excludeSelf: 0
+    grantMirrorReflection: 1
+    reflectionLimit: 12
+    additionalRepeats: 0

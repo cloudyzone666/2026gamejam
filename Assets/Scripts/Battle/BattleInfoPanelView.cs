@@ -190,7 +190,7 @@ namespace CardCards.Battle
             return $"生命 {enemy.CurrentHealth}/{enemy.MaxHealth}    护盾 {shield}\n"
                 + stats
                 + $"位次 {view.Controller.GetLivingOrder(enemy)}    射程 {enemy.AttackRange}\n"
-                + $"下一步：{enemy.NextIntentDescription}"
+                + $"下一步：{view.Controller.DescribeEnemyIntent(enemy)}"
                 + (enemy.HasVulnerability ? "\n破绽：下一次伤害行动额外承受4点伤害，不叠加。" : "")
                 + (enemy.IsCharging ? $"\n打断进度：{enemy.ChargeDamage}/{enemy.BreakThreshold}（实际生命伤害）" : "") + distance;
         }
@@ -205,6 +205,8 @@ namespace CardCards.Battle
                 blessings.AppendLine(ActionName(action) + "祝福：" + (blessing == null ? "空槽" : blessing.displayName));
             }
             blessings.Append($"治疗次数 {ally.HealingChargesRemaining}/2");
+            if (ally.HasMirrorReflection)
+                blessings.Append($"\n镜反：下次护盾实际吸收正数伤害时等量返伤，最多 {ally.MirrorReflectionLimit}；下次我方回合开始清除。");
             string standby = ally.HasUsedStandby ? "本回合已静置" : ally.HasChangedFormThisTurn ? "本回合已变换形态，无法静置" : "本回合可静置";
             return $"生命 {ally.CurrentHealth}/{ally.MaxHealth}    护盾 {ally.CurrentArmor}（下次我方回合开始清除）\n"
                 + $"攻击 {ally.Attack}    护盾力 {ally.Defense}    回血力 {ally.Support}\n"

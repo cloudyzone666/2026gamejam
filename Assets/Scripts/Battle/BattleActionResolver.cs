@@ -19,6 +19,8 @@ namespace CardCards.Battle
         public bool ExecuteBonus;
         public bool ExcludeSelf;
         public int AttackValue;
+        public bool GrantMirrorReflection;
+        public int ReflectionLimit;
     }
 
     internal sealed class BattleActionPlan
@@ -75,7 +77,8 @@ namespace CardCards.Battle
                             Value = Mathf.Max(0, Mathf.FloorToInt(Stat(actor, destination, effect.kind) * effect.scaling) + effect.amount),
                             IsSkill = true, RequiresVulnerable = effect.requiresVulnerable,
                             ApplyVulnerable = effect.applyVulnerable, ExecuteBonus = effect.executeBonus,
-                            ExcludeSelf = effect.excludeSelf, AttackValue = actor.GetAttack(destination)
+                            ExcludeSelf = effect.excludeSelf, AttackValue = actor.GetAttack(destination),
+                            GrantMirrorReflection = effect.grantMirrorReflection, ReflectionLimit = effect.reflectionLimit
                         });
                     }
                 }
@@ -95,7 +98,10 @@ namespace CardCards.Battle
                     target.ApplyDamage(value);
                     break;
                 case EffectKind.Heal: target.Heal(value); break;
-                case EffectKind.GainArmor: target.GainArmor(value); break;
+                case EffectKind.GainArmor:
+                    target.GainArmor(value);
+                    if (effect.GrantMirrorReflection) target.GrantMirrorReflection(effect.ReflectionLimit);
+                    break;
             }
         }
 

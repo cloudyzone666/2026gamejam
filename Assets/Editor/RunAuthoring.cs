@@ -76,7 +76,7 @@ namespace CardCards.EditorTools
 
         private static void ConfigureProgression(RunChapterDefinition chapter)
         {
-            chapter.chapterId = "forest_blessings_v1";
+            chapter.chapterId = "forest_turn_v1";
             chapter.displayName = "林间远征";
             chapter.usePressureEncounters = true; // Serialized compatibility name: now selects authored pattern encounters.
             chapter.contentApproved = true;
@@ -90,7 +90,7 @@ namespace CardCards.EditorTools
         [Serializable] private sealed class ProgressionAuthoringReport
         {
             public bool success = true;
-            public string chapterId = "forest_blessings_v1";
+            public string chapterId = "forest_turn_v1";
             public int battles = 24;
             public int stages = 3;
             public int initialPartySize = 1;
@@ -205,7 +205,7 @@ namespace CardCards.EditorTools
             EditorUtility.SetDirty(chapter);
             EquipmentArtAuthoring.ApplyRarities();
             AssetDatabase.SaveAssets();
-            Debug.Log("Approved blessing content rebuilt: 18 blessings, 30 fixed-stat equipment, four party templates. Encounters use RunEncounterGenerator: elites 48/140/240 HP, bosses 140/260/420 HP. Existing scene references retained.");
+            Debug.Log("Approved Turn content rebuilt: 19 blessings including legendary-tier mirror reflection, 30 fixed-stat equipment, four party templates. Encounters use RunEncounterGenerator: elites 48/140/240 HP, bosses 140/260/420 HP. Existing scene references retained.");
         }
 
         // Historical draft generator has no menu entry and cannot overwrite approved content accidentally.

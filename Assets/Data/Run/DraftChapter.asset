@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bf3633ea65b044343af55de0e8862a3e, type: 3}
   m_Name: DraftChapter
   m_EditorClassIdentifier: 
-  chapterId: forest_blessings_v1
+  chapterId: forest_turn_v1
   displayName: "\u6797\u95F4\u8FDC\u5F81"
   contentApproved: 1
   partyTemplate: {fileID: 11400000, guid: 7c3efbebd76bdb048acb5b0a8fab8401, type: 2}
@@ -69,6 +69,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: d3bb23f715d740eca1993b4426a1126a, type: 2}
   - {fileID: 11400000, guid: 5627b4775d5f4360ad858413fda34d1a, type: 2}
   - {fileID: 11400000, guid: cfca0c267db34591a46f8a44fdb8fb94, type: 2}
+  - {fileID: 11400000, guid: 9bf4f87d3d844ea8b591e68357105bac, type: 2}
   encounters:
   - id: floor_1_a
     displayName: "\u65A5\u5019\u9635"

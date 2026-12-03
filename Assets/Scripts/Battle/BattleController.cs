@@ -26,6 +26,10 @@ namespace CardCards.Battle
         private bool hasReorganized;
         private BattleActionKind pendingAction;
         private BattleActionPlan pendingPlan;
+        private int wheelSeed = 1;
+        private string wheelNodeId = string.Empty;
+        private uint wheelRandomState;
+        private float wheelElapsed;
 
         public event Action<BattlePhase> BattleEnded;
         public event Action BattleStarting;
@@ -33,6 +37,12 @@ namespace CardCards.Battle
         public bool IsInitialized => battleInitialized;
         public bool IsSuspended { get; private set; }
         public bool IsPresenting => view != null && view.IsTransitionPlaying;
+        public bool IsWheelSpinning { get; private set; }
+        public bool WheelUsed { get; private set; }
+        public BattleWheelResult WheelResult { get; private set; }
+        public float WheelProgress => Mathf.Clamp01(wheelElapsed / BattleWheelRules.SpinDuration);
+        public string WheelMessage { get; private set; } = string.Empty;
+        public bool DarkWhisperActive { get; private set; }
 
         public BattlePhase Phase { get; private set; } = BattlePhase.Resolving;
         public int TurnNumber { get; private set; }
@@ -86,6 +96,141 @@ namespace CardCards.Battle
             }
             // Keep the phase and the next uncommitted enemy index. Re-enabling resumes this turn.
             ActiveEnemy = null;
+        }
+
+        private void Update() => TickWheel(Time.unscaledDeltaTime);
+
+        private void TickWheel(float delta)
+        {
+            if (!isActiveAndEnabled || !IsWheelSpinning || IsSuspended || delta <= 0f) return;
+            wheelElapsed = Mathf.Min(BattleWheelRules.SpinDuration, wheelElapsed + delta);
+            if (wheelElapsed < BattleWheelRules.SpinDuration) return;
+            // Clear the pending flag before any damage, event, or view refresh can re-enter.
+            IsWheelSpinning = false;
+            ResolveWheelResult();
+        }
+
+        public void ConfigureWheelContext(int seed, string nodeId)
+        {
+            // Changing presentation or a run's selection cannot replace a result already committed.
+            if (WheelUsed || IsWheelSpinning) return;
+            wheelSeed = seed;
+            wheelNodeId = nodeId ?? string.Empty;
+        }
+
+        public bool CanSpinWheel(out string reason)
+        {
+            if (!CanAct(BattlePhase.PlayerTurn)) return Refuse("当前阶段不能转动轮盘。", out reason);
+            if (WheelUsed) return Refuse("本战轮盘已经使用。", out reason);
+            if (ActionPoints < 1) return Refuse("轮盘需要 1 行动点。", out reason);
+            if (view != null && (view.IsDraggingEquipment || view.IsDraggingCard))
+                return Refuse("请先结束拖拽。", out reason);
+            reason = string.Empty;
+            return true;
+        }
+
+        public bool BeginWheelSpin()
+        {
+            if (!CanSpinWheel(out string reason))
+            {
+                LastMessage = reason;
+                RefreshView();
+                return false;
+            }
+            wheelRandomState = BattleWheelRules.CreateRandomState(wheelSeed, wheelNodeId);
+            WheelResult = BattleWheelRules.NextResult(ref wheelRandomState);
+            WheelUsed = true;
+            IsWheelSpinning = true;
+            wheelElapsed = 0f;
+            Phase = BattlePhase.Resolving;
+            ClearPendingAction();
+            ActionPoints--;
+            WheelMessage = "轮盘转动中……";
+            Log("消耗 1 行动点，转动本战唯一一次轮盘。");
+            RefreshView();
+            return true;
+        }
+
+        // Leaving an encounter cancels pending presentation without refunding this battle's use.
+        // OnDisable deliberately does not call this: enabling the component resumes the same spin.
+        public void CancelWheel()
+        {
+            IsWheelSpinning = false;
+            wheelElapsed = 0f;
+            DarkWhisperActive = false;
+            foreach (BattleUnitState ally in allies) ally.ClearMirrorReflection();
+        }
+
+        public void CancelPendingWheel() => CancelWheel();
+
+        public void ResetWheel()
+        {
+            CancelWheel();
+            WheelUsed = false;
+            WheelResult = default;
+            WheelMessage = string.Empty;
+        }
+
+        public int EffectiveEnemyDamage(BattleUnitState enemy)
+        {
+            if (enemy == null || !enemy.IsEnemy || enemy.NextIntentKind != EnemyIntentKind.Attack) return 0;
+            return (int)Math.Min(int.MaxValue, (long)enemy.NextIntentDamage * (DarkWhisperActive ? 2 : 1));
+        }
+
+        public int GetEffectiveEnemyDamage(BattleUnitState enemy) => EffectiveEnemyDamage(enemy);
+
+        public string DescribeEnemyIntent(BattleUnitState enemy) => enemy == null ? string.Empty :
+            enemy.DescribeIntent(DarkWhisperActive ? 2 : 1);
+
+        private void ResolveWheelResult()
+        {
+            var results = new List<string>();
+            switch (WheelResult)
+            {
+                case BattleWheelResult.HalfCut:
+                    // Finish the full snapshot before deciding victory; no range or vulnerability bonus.
+                    foreach (BattleUnitState enemy in new List<BattleUnitState>(enemies))
+                    {
+                        if (!enemy.IsAlive) continue;
+                        int beforeHealth = enemy.CurrentHealth;
+                        int beforeArmor = enemy.CurrentArmor;
+                        enemy.ApplyDamage(enemy.MaxHealth / 2);
+                        results.Add($"{enemy.Name}：生命 -{beforeHealth - enemy.CurrentHealth}，护盾 -{beforeArmor - enemy.CurrentArmor}");
+                    }
+                    WheelMessage = "斩半：" + string.Join("；", results);
+                    break;
+                case BattleWheelResult.FormationTurn:
+                    var living = new List<BattleUnitState>();
+                    foreach (BattleUnitState ally in allies) if (ally.IsAlive) living.Add(ally);
+                    living.Reverse();
+                    int cursor = 0;
+                    for (int index = 0; index < allies.Count; index++)
+                        if (allies[index].IsAlive) allies[index] = living[cursor++];
+                    foreach (BattleUnitState ally in living) results.Add(ally.Name);
+                    WheelMessage = living.Count < 2 ? "轮转：只有一名存活角色，阵型未变化。" :
+                        "轮转：前 → 后 " + string.Join(" → ", results);
+                    break;
+                case BattleWheelResult.DarkWhisper:
+                    DarkWhisperActive = true;
+                    WheelMessage = "暗语：接下来的整个敌方回合，攻击伤害 ×2；该回合结束即到期。";
+                    break;
+                case BattleWheelResult.ReverseIntent:
+                    // Encounter-list order is stable, unlike newly generated instance GUIDs.
+                    foreach (BattleUnitState enemy in enemies)
+                    {
+                        if (!enemy.IsAlive) continue;
+                        string before = DescribeEnemyIntent(enemy);
+                        enemy.OverrideIntent(ref wheelRandomState);
+                        results.Add($"{enemy.Name}：{before} → {DescribeEnemyIntent(enemy)}");
+                    }
+                    WheelMessage = "反转：" + string.Join("；", results);
+                    break;
+            }
+            Log(WheelMessage);
+            // Keep the new formation through settlement, without firing midway through a mutation.
+            if (WheelResult == BattleWheelResult.FormationTurn) PartyChanged?.Invoke();
+            if (!TryFinishBattle()) Phase = BattlePhase.PlayerTurn;
+            RefreshView();
         }
 
         // Realtime enemy delays ignore timeScale, so suspension explicitly stops the coroutine.
@@ -351,6 +496,7 @@ namespace CardCards.Battle
             if (phase != BattlePhase.Victory && phase != BattlePhase.Defeat)
                 throw new ArgumentOutOfRangeException(nameof(phase), "结算只能恢复胜利或失败阶段。");
             if (!battleInitialized) throw new InvalidOperationException("请先恢复队伍，再恢复结算阶段。");
+            CancelWheel();
             view?.CancelTransitions();
             if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
             enemyTurnRoutine = null;
@@ -364,6 +510,7 @@ namespace CardCards.Battle
 
         private void PrepareEncounter(List<BattleUnitState> nextEnemies)
         {
+            ResetWheel();
             view?.CancelTransitions();
             if (enemyTurnRoutine != null) StopCoroutine(enemyTurnRoutine);
             enemyTurnRoutine = null;
@@ -400,6 +547,7 @@ namespace CardCards.Battle
 
         private void InitializeBattle()
         {
+            ResetWheel();
             view?.CancelTransitions();
             if (enemyTurnRoutine != null)
             {
@@ -469,7 +617,7 @@ namespace CardCards.Battle
                 }
 
                 ActiveEnemy = enemy;
-                LastMessage = $"{enemy.Name} 准备{enemy.NextIntentDescription}。";
+                LastMessage = $"{enemy.Name} 准备{DescribeEnemyIntent(enemy)}。";
                 RefreshView();
                 yield return WaitForEnemyAction();
 
@@ -482,13 +630,14 @@ namespace CardCards.Battle
                     yield break;
                 }
 
-                int amount = enemy.NextIntentAmount;
-                string intentDescription = enemy.NextIntentDescription;
                 EnemyIntentKind intent = enemy.NextIntentKind;
+                int amount = intent == EnemyIntentKind.Attack ? EffectiveEnemyDamage(enemy) : enemy.NextIntentAmount;
+                string intentDescription = DescribeEnemyIntent(enemy);
                 bool defending = intent == EnemyIntentKind.Defend;
                 // Advance the cursor at the commit point so disabling cannot repeat a resolved hit.
                 enemyCursor++;
                 bool reached = CanReach(enemy, target);
+                enemy.CommitEnemyIntent();
                 if (defending) enemy.GainArmor(amount);
                 else if (intent == EnemyIntentKind.Protect)
                 {
@@ -506,7 +655,17 @@ namespace CardCards.Battle
                     (empowered ?? enemy).Empower(amount, empowered == null ? 3 : 2);
                 }
                 else if (intent == EnemyIntentKind.Charge) enemy.BeginCharge();
-                else if (intent == EnemyIntentKind.Attack && reached) target.ApplyDamage(amount);
+                else if (intent == EnemyIntentKind.Attack && reached)
+                {
+                    int absorbed = target.ApplyDamage(amount);
+                    // A lethal hit can still reflect the shielded part. Resolve both before victory.
+                    int reflected = target.ConsumeMirrorReflection(absorbed);
+                    if (reflected > 0)
+                    {
+                        enemy.ApplyDamage(reflected);
+                        Log($"镜反 → {enemy.Name}：返伤 {reflected}（本次护盾吸收 {absorbed}）。");
+                    }
+                }
                 enemy.AdvanceIntent();
                 Log(intent != EnemyIntentKind.Attack ? $"{enemy.Name} {intentDescription}。"
                     : reached ? $"{enemy.Name} 对前排 {target.Name} 造成 {amount} 点伤害。" +
@@ -523,6 +682,11 @@ namespace CardCards.Battle
 
             ActiveEnemy = null;
             SelectedAlly = null;
+            if (DarkWhisperActive)
+            {
+                DarkWhisperActive = false;
+                Log("暗语已到期：敌方回合结束，伤害恢复正常。");
+            }
             TurnNumber++;
             foreach (BattleUnitState ally in allies)
             {
@@ -561,6 +725,9 @@ namespace CardCards.Battle
 
             SelectedAlly = null;
             ActiveEnemy = null;
+            DarkWhisperActive = false;
+            IsWheelSpinning = false;
+            foreach (BattleUnitState ally in allies) ally.ClearMirrorReflection();
             ClearPendingAction();
             // Begin synchronously before settlement listeners refresh or save the reward stage.
             view?.BeginResultPresentation(Phase);
@@ -755,6 +922,7 @@ namespace CardCards.Battle
                     step.Target == EffectTarget.AllySingle ? "队友" : step.Target == EffectTarget.AllyAll ? "全队" :
                     step.Target == EffectTarget.EnemyAll ? "射程内敌全体" : "敌单体";
                 string suffix = step.ApplyVulnerable ? "＋破绽" : step.ExecuteBonus ? $"（生命≤{2 * step.AttackValue}追加{step.AttackValue}）" : string.Empty;
+                if (step.GrantMirrorReflection) suffix += $"＋一次镜反（吸收量返伤，上限{step.ReflectionLimit}）";
                 if (step.RequiresVulnerable) suffix += "（命中破绽目标时）";
                 if (step.Kind == EffectKind.Heal && actor.HealingChargesRemaining == 0) suffix += "（治疗次数耗尽）";
                 parts.Add($"{target}{EffectName(step.Kind)}{step.Value}{suffix}");

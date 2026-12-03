@@ -7,7 +7,7 @@ namespace CardCards.Run
     [CreateAssetMenu(fileName = "Chapter", menuName = "Card Cards/Run Chapter")]
     public sealed class RunChapterDefinition : ScriptableObject
     {
-        public string chapterId = "forest_blessings_v1";
+        public string chapterId = "forest_turn_v1";
         public string displayName = "林间歧路";
         [Tooltip("内容数值尚待策划审查；此配置用于原型和验证，不代表平衡定稿。")]
         public bool contentApproved;

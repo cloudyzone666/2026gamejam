@@ -65,7 +65,7 @@ namespace CardCards.Validation
             while ((run = UnityEngine.Object.FindObjectOfType<RunController>()) == null || !run.IsInitialized)
             { Require(Time.realtimeSinceStartup < deadline, "SampleScene did not initialize."); yield return null; }
             Require(Path.GetDirectoryName(Path.GetFullPath(run.SavePath)) == isolated, "Scene uses a non-isolated save path.");
-            Require(run.Chapter.skills.Length == 18, "Chapter must reference exactly eighteen new blessings.");
+            Require(run.Chapter.skills.Length == 19, "Chapter must reference exactly nineteen approved blessings.");
             foreach (SkillDefinition blessing in run.Chapter.skills)
                 Require(blessing != null && blessing.TryValidate(out _), "Invalid authored blessing.");
             Require(run.Chapter.partyTemplate.TryValidate(out _), "Invalid authored party.");
@@ -101,7 +101,7 @@ namespace CardCards.Validation
             yield return RunVerification.Capture(report, reportPath, "Blessings-04-three-slots");
             run.BattleView.InfoPanel.CloseTooltip();
             Require(run.Save() && File.Exists(run.SavePath), "New run could not save.");
-            report.checks.Add("Real SampleScene: v4 isolated new run, 18 authored blessings, preparation UI, New Input System, three-slot inspection and saved file");
+            report.checks.Add("Real SampleScene: v4 isolated Turn run, 19 authored blessings, preparation UI, New Input System, three-slot inspection and saved file");
             SkillRuleChecks.Run(report.checks);
             yield return CheckRules(run.Chapter, report);
             yield return CheckSceneBattle(run, report, reportPath);

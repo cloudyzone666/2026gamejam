@@ -54,6 +54,7 @@ namespace CardCards.Battle
         private float beforeDissolveAlpha;
         private bool beforeDissolveRaycasts;
         private bool beforeDissolveInteractable;
+        private Outline mirrorStatusOutline;
 
         public BattleUnitState Unit => unit;
         public bool IsDragging => dragGhost != null;
@@ -128,7 +129,8 @@ namespace CardCards.Battle
             SetActive(intentText, unit.IsEnemy);
             if (unit.IsEnemy)
             {
-                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{unit.NextIntentDescription}"
+                string description = view != null && view.Controller != null ? view.Controller.DescribeEnemyIntent(unit) : unit.NextIntentDescription;
+                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{description}"
                     + (unit.HasVulnerability ? "\n破绽：下次伤害行动 +4" : "");
                 intentText.resizeTextForBestFit = true;
                 intentText.resizeTextMinSize = 10;
@@ -136,7 +138,23 @@ namespace CardCards.Battle
                 intentText.horizontalOverflow = HorizontalWrapMode.Wrap;
                 intentText.verticalOverflow = VerticalWrapMode.Overflow;
             }
-            else UpdatePose();
+            else
+            {
+                UpdatePose();
+                if (unit.HasMirrorReflection && statusText != null)
+                {
+                    SetActive(statusText, true);
+                    statusText.text = $"镜反 · 上限 {unit.MirrorReflectionLimit}";
+                    statusText.color = new Color(.91f, .83f, 1f, 1f);
+                    if (mirrorStatusOutline == null)
+                    {
+                        mirrorStatusOutline = statusText.gameObject.AddComponent<Outline>();
+                        mirrorStatusOutline.effectColor = new Color(.10f, .14f, .15f, .95f);
+                        mirrorStatusOutline.effectDistance = new Vector2(1f, -1f);
+                    }
+                    mirrorStatusOutline.enabled = true;
+                }
+            }
         }
 
         private void HideSecondaryInformation()
@@ -147,6 +165,7 @@ namespace CardCards.Battle
             SetActive(orderText, false);
             SetActive(distanceText, false);
             SetActive(statusText, false);
+            if (mirrorStatusOutline != null) mirrorStatusOutline.enabled = false;
             SetActive(topProfessionText, false);
             SetActive(bottomProfessionText, false);
             if (visualRoot == null) return;

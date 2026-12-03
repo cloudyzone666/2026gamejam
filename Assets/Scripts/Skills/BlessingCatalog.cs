@@ -28,6 +28,7 @@ namespace CardCards.Battle
                 Make("blessing_execution", "断决", "对单体造成100%攻击力伤害；目标生命不高于两倍攻击力时追加100%攻击力伤害。", BattleActionKind.Flip, (SkillRarity)2, new SkillEffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemySingle, scaling = 1f, amount = 0, executeBonus = true }),
                 Make("blessing_echo", "回响", "对射程内全体敌人造成100%攻击力伤害。", BattleActionKind.Flip, (SkillRarity)3, new SkillEffectDefinition { kind = EffectKind.Damage, target = EffectTarget.EnemyAll, scaling = 1f, amount = 0 }),
                 Make("blessing_dawn", "晨光", "全体队友恢复100%回血力生命并获得50%护盾力护盾；每场最多治疗两次。", BattleActionKind.Flip, (SkillRarity)4, new SkillEffectDefinition { kind = EffectKind.Heal, target = EffectTarget.AllyAll, scaling = 1f, amount = 0 }, new SkillEffectDefinition { kind = EffectKind.GainArmor, target = EffectTarget.AllyAll, scaling = 0.5f, amount = 0 }),
+                Make("blessing_mirror_reflection", "镜反", "自身获得150%护盾力护盾和一次镜反：下次敌人攻击被护盾吸收时，向攻击者返还吸收量的伤害，最多12；下次我方回合开始时到期。", BattleActionKind.Flip, (SkillRarity)4, new SkillEffectDefinition { kind = EffectKind.GainArmor, target = EffectTarget.Self, scaling = 1.5f, amount = 0, grantMirrorReflection = true, reflectionLimit = 12 }),
             };
         }
 

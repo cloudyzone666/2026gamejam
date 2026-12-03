@@ -59,6 +59,11 @@ namespace CardCards.Battle
                     return Fail("破绽奖励只能绑定护盾效果。", out error);
                 if (effect.excludeSelf && effect.target != EffectTarget.AllyAll)
                     return Fail("排除自身只适用于全体队友效果。", out error);
+                if (effect.grantMirrorReflection && (trigger.action != BattleActionKind.Flip ||
+                    effect.kind != EffectKind.GainArmor || effect.target != EffectTarget.Self || effect.reflectionLimit < 1))
+                    return Fail("镜反只能绑定翻面时的自身护盾，并须设置正整数返伤上限。", out error);
+                if (!effect.grantMirrorReflection && effect.reflectionLimit != 0)
+                    return Fail("未授予镜反的效果不能设置返伤上限。", out error);
             }
             error = string.Empty;
             return true;

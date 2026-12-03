@@ -51,6 +51,7 @@ namespace CardCards.Battle
         private readonly List<RaycastResult> pointerHits = new List<RaycastResult>();
         private readonly List<CharacterCardView> resultCards = new List<CharacterCardView>(4);
         private BattleTransitionView transitions;
+        private BattleWheelView wheel;
         private bool preserveVictoryCards;
         private bool enemyFormationWasEnabled;
 
@@ -61,13 +62,23 @@ namespace CardCards.Battle
         public EquipmentItemView SelectedEquipment { get; private set; }
         public bool SuppressResultPanel { get; set; }
         public bool IsDraggingEquipment => activeEquipmentDrag != null;
+        public bool IsDraggingCard
+        {
+            get
+            {
+                foreach (CharacterCardView card in allyCards.Values)
+                    if (card != null && card.IsDragging) return true;
+                return false;
+            }
+        }
         public bool IsTransitionPlaying => transitions != null && transitions.IsPlaying;
         public bool IsResultPresentationPlaying => transitions != null && transitions.IsResultPlaying;
         public event Action ResultPresentationComplete;
         public CardFormationLayout AllyFormation { get; private set; }
         public CardFormationLayout EnemyFormation { get; private set; }
         public CardFormationSettings PresentationSettings => runtimePresentationSettings != null ? runtimePresentationSettings : cardFormationSettings;
-        public bool CanReorderCards => controller != null && !controller.IsSuspended && !IsTransitionPlaying && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
+        public bool CanReorderCards => controller != null && !controller.IsSuspended && !controller.IsWheelSpinning
+            && !IsTransitionPlaying && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
 
         public void Initialize(BattleController battleController)
         {
@@ -80,6 +91,7 @@ namespace CardCards.Battle
                 return;
             }
             Font font = GetInterfaceFont();
+            EnsureWheelPresentation(font);
             InitializeTransitions(font);
             if (runtimePresentationSettings == null)
             {
@@ -113,6 +125,44 @@ namespace CardCards.Battle
                 buttonsBound = true;
             }
             Refresh();
+        }
+
+        /// <summary>Also used by the book authoring tool; no Inspector binding is required.</summary>
+        public void EnsureWheelPresentation(Font font = null)
+        {
+            if (wheel == null)
+            {
+                Transform existing = transform.Find("BattleWheel");
+                if (existing == null)
+                {
+                    var root = new GameObject("BattleWheel", typeof(RectTransform), typeof(BattleWheelView));
+                    root.transform.SetParent(transform, false);
+                    existing = root.transform;
+                }
+                wheel = existing.GetComponent<BattleWheelView>();
+                if (wheel == null) wheel = existing.gameObject.AddComponent<BattleWheelView>();
+            }
+            wheel.Initialize(this, controller, font != null ? font : GetInterfaceFont());
+            // Keep the new control below the already-authored drag, result, run and pause layers.
+            int layer = dragLayer != null ? dragLayer.GetSiblingIndex() : transform.childCount - 1;
+            wheel.transform.SetSiblingIndex(layer);
+            if (transitions != null) PlaceTransitionLayer();
+            RefreshWheelVisibility();
+        }
+
+        private void RefreshWheelVisibility()
+        {
+            if (wheel == null) return;
+            bool visible = controller != null && controller.isActiveAndEnabled
+                && controller.Phase != BattlePhase.Preparation && controller.Phase != BattlePhase.Victory
+                && controller.Phase != BattlePhase.Defeat;
+            if (runController != null)
+                visible &= !runController.IsAtTitle && runController.Progress != null
+                    && runController.Progress.stage == RunStage.Battle
+                    && (runController.View == null || !runController.View.MapVisible
+                        && !runController.View.RewardsVisible && !runController.View.RecruitmentVisible);
+            if (wheel.gameObject.activeSelf != visible) wheel.gameObject.SetActive(visible);
+            if (visible) wheel.Refresh();
         }
 
         private void InitializeTransitions(Font font)
@@ -236,6 +286,7 @@ namespace CardCards.Battle
             backpackGrid.Bind(controller.Backpack);
             backpackGrid.Refresh();
             infoPanel.Refresh();
+            RefreshWheelVisibility();
             if (!controller.CanModifyEquipment && activeEquipmentDrag != null) activeEquipmentDrag.CancelDrag();
         }
 
@@ -334,6 +385,7 @@ namespace CardCards.Battle
 
         private void Update()
         {
+            RefreshWheelVisibility();
             if (controller == null || infoPanel == null) return;
             if (SaveMenuView.EscapeHandledThisFrame || controller.IsSuspended ||
                 runController != null && (runController.IsAtTitle || runController.IsPaused)) return;
@@ -409,7 +461,7 @@ namespace CardCards.Battle
 
         public bool BeginEquipmentDrag(EquipmentItemView itemView)
         {
-            if (activeEquipmentDrag != null || !controller.CanModifyEquipment) return false;
+            if (activeEquipmentDrag != null || IsDraggingCard || controller.IsWheelSpinning || !controller.CanModifyEquipment) return false;
             activeEquipmentDrag = itemView;
             SelectedEquipment = itemView;
             infoPanel.ShowCharacterPage();

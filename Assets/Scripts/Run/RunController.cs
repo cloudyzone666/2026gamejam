@@ -48,7 +48,7 @@ namespace CardCards.Run
             get
             {
                 RunProgress available = IsAtTitle ? savePreview : Progress;
-                if (available == null) return LegacySaveExists ? "旧规则冒险已保留，不能在祝福规则中继续；请开始新冒险。" : "暂无可继续的冒险";
+                if (available == null) return LegacySaveExists ? "旧祝福与更早规则冒险已保留，不能在轮盘规则中继续；请开始新冒险。" : "暂无可继续的冒险";
                 string state = available.stage == RunStage.Won ? "已通关" : available.stage == RunStage.Lost ? "已败北" : "进行中";
                 string time = DateTimeOffset.TryParse(available.savedAtUtc, out DateTimeOffset saved)
                     ? saved.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "未知";
@@ -61,10 +61,12 @@ namespace CardCards.Run
         {
             get
             {
-                foreach (string legacyChapter in new[] { "forest_run_24_v2", "forest_chapter_1" })
+                // Existence checks only: never load, migrate or rewrite another ruleset's saves.
+                foreach (string legacyChapter in new[] { "forest_blessings_v1", "forest_run_24_v2", "forest_chapter_1", "forest_chapter_1_draft" })
                 {
                     string path = Path.Combine(Application.persistentDataPath, "CardCards", legacyChapter, "run.json");
-                    if (File.Exists(path) || File.Exists(path + ".bak") || File.Exists(path + ".terminal")) return true;
+                    if (File.Exists(path) || File.Exists(path + ".bak") || File.Exists(path + ".terminal") ||
+                        File.Exists(path + ".terminal.bak")) return true;
                 }
                 return false;
             }
@@ -97,6 +99,7 @@ namespace CardCards.Run
             Application.wantsToQuit -= HandleWantsToQuit;
             if (battle != null)
             {
+                battle.CancelPendingWheel();
                 battle.BattleStarting -= OnBattleStarting;
                 battle.BattleEnded -= OnBattleEnded;
                 battle.PartyChanged -= OnPartyChanged;
@@ -140,6 +143,7 @@ namespace CardCards.Run
                 if (!saves.ReplaceWithNewRun(next, out string error))
                 { MenuMessage = "新冒险未创建，原进度已保留。" + error; saveMenu.Refresh(); return; }
                 if (!battle.RestoreParty(units, backpack, enemies)) throw new InvalidOperationException("无法接入新队伍。");
+                battle.ConfigureWheelContext(seed, string.Empty);
                 Progress = next;
                 IsAtTitle = false;
                 IsPaused = false;
@@ -194,6 +198,7 @@ namespace CardCards.Run
             try
             {
                 RestoreParty(loaded.party, loaded.map.GetNode(loaded.currentNodeId));
+                battle.ConfigureWheelContext(loaded.seed, loaded.currentNodeId);
                 Progress = loaded;
                 IsAtTitle = false;
                 IsPaused = false;
@@ -227,6 +232,7 @@ namespace CardCards.Run
             try
             {
                 if (!battle.BeginEncounter(encounter.enemies)) { Show("无法开始本次遭遇。" ); return false; }
+                battle.ConfigureWheelContext(Progress.seed, id);
                 Progress.currentNodeId = id;
                 Progress.stage = RunStage.Preparation;
                 Progress.rewards = null;
@@ -604,6 +610,7 @@ namespace CardCards.Run
             if (!initialized || HasPendingSave) return false;
             if (IsAtTitle) return true;
             if (!SaveCurrentForExit()) return false;
+            battle.CancelPendingWheel();
             battleView.CancelTransitions();
             IsAtTitle = true;
             IsPaused = false;
@@ -619,6 +626,7 @@ namespace CardCards.Run
         {
             if (!initialized || HasPendingSave) return false;
             if (!IsAtTitle && !SaveCurrentForExit()) return false;
+            battle.CancelPendingWheel();
             allowQuit = true;
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
@@ -681,6 +689,7 @@ namespace CardCards.Run
         {
             if (allowQuit || !initialized || IsAtTitle) return true;
             if (HasPendingSave || !SaveCurrentForExit()) return false;
+            battle.CancelPendingWheel();
             allowQuit = true;
             return true;
         }

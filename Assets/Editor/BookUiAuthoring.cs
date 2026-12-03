@@ -185,6 +185,8 @@ namespace CardCards.EditorTools
             Bind(view, "resultText", resultText);
             Bind(view, "restartButton", restart);
             Bind(controller, "view", view);
+            // The same local, idempotent path used at runtime restores the wheel after a rebuild.
+            view.EnsureWheelPresentation(Font);
             if (events == null) events = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)).GetComponent<EventSystem>();
             if (events.GetComponent<InputSystemUIInputModule>() == null) events.gameObject.AddComponent<InputSystemUIInputModule>();
             events.pixelDragThreshold = 6;

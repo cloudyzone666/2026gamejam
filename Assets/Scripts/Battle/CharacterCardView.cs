@@ -128,7 +128,13 @@ namespace CardCards.Battle
             SetActive(intentText, unit.IsEnemy);
             if (unit.IsEnemy)
             {
-                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{unit.NextIntentDescription}";
+                intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{unit.NextIntentDescription}"
+                    + (unit.HasVulnerability ? "\n破绽：下次伤害行动 +4" : "");
+                intentText.resizeTextForBestFit = true;
+                intentText.resizeTextMinSize = 10;
+                intentText.resizeTextMaxSize = 16;
+                intentText.horizontalOverflow = HorizontalWrapMode.Wrap;
+                intentText.verticalOverflow = VerticalWrapMode.Overflow;
             }
             else UpdatePose();
         }
@@ -155,13 +161,12 @@ namespace CardCards.Battle
             SetActive(armorTrack, true);
             SetActive(armorFill, true);
             SetActive(armorText, true);
-            if (armorText != null) armorText.text = unit.UsesPressureBehavior
-                ? $"护盾 {unit.CurrentArmor}" : $"护盾 {unit.CurrentArmor} / {unit.MaxArmor}";
+            if (armorText != null) armorText.text = $"护盾 {unit.CurrentArmor}";
             if (armorFill == null) return;
             armorFill.type = Image.Type.Filled;
             armorFill.fillMethod = Image.FillMethod.Horizontal;
             armorFill.fillOrigin = (int)Image.OriginHorizontal.Left;
-            int shieldScale = unit.UsesPressureBehavior ? Mathf.Max(unit.Defense, unit.CurrentArmor) : unit.MaxArmor;
+            int shieldScale = Mathf.Max(unit.Defense, unit.CurrentArmor);
             armorFill.fillAmount = shieldScale > 0 ? Mathf.Clamp01((float)unit.CurrentArmor / shieldScale) : 0f;
             armorFill.color = new Color(0.30f, 0.64f, 0.91f, 1f);
             armorFill.raycastTarget = false;

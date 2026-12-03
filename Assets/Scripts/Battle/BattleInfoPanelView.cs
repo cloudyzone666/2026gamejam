@@ -158,7 +158,7 @@ namespace CardCards.Battle
         {
             BattleController controller = view.Controller;
             if (action == BattleActionKind.Reorganize && controller.Phase == BattlePhase.Reorganizing)
-                return "退出整顿 · 0 AP\n退出后才能继续行动；行动点耗尽时交给敌方。";
+                return "退出整顿 · 0 AP\n退出后才能继续行动；请主动结束我方回合。";
             int cost = action == BattleActionKind.Standby ? 0 : action == BattleActionKind.Flip ? 2 : 1;
             var text = new StringBuilder($"消耗 {cost} AP\n");
             string reason;
@@ -170,15 +170,7 @@ namespace CardCards.Battle
                 BattleUnitState actor = controller.SelectedAlly ?? inspectedAlly;
                 if (actor == null) return text.ToString();
                 text.AppendLine($"{actor.Name} · {actor.CurrentForm.name} · 射程 {actor.AttackRange}");
-                foreach (BattleEffectStep step in BattleActionResolver.BuildPlan(actor, action).Steps)
-                {
-                    string verb = step.Kind == EffectKind.Damage ? "伤害" : step.Kind == EffectKind.Heal ? "治疗" : "护盾";
-                    string targets = step.TargetCount == 2
-                        ? step.Target == EffectTarget.EnemySingle ? "敌方双目标" : "我方双目标"
-                        : TargetName(step.Target);
-                    string repetitions = step.Repetitions > 1 ? $" × {step.Repetitions}次" : string.Empty;
-                    text.AppendLine($"{step.Source}：{targets} {verb} {step.Value}{repetitions}");
-                }
+                text.Append(controller.PreviewAction(actor, action));
             }
             return text.ToString().TrimEnd();
         }
@@ -192,25 +184,34 @@ namespace CardCards.Battle
         private string DescribeEnemy(BattleUnitState enemy)
         {
             string distance = inspectedAlly == null ? "" : $"\n距 {inspectedAlly.Name}：{view.Controller.GetDistance(inspectedAlly, enemy)}";
-            string shield = enemy.UsesPressureBehavior ? $"{enemy.CurrentArmor}（下次敌方回合开始清除）"
+            string shield = enemy.UsesPattern || enemy.UsesPressureBehavior ? $"{enemy.CurrentArmor}（下次敌方回合开始清除）"
                 : $"{enemy.CurrentArmor}/{enemy.MaxArmor}";
-            string stats = enemy.UsesPressureBehavior ? $"攻击 {enemy.Attack}    防御 {enemy.Defense}\n" : string.Empty;
+            string stats = enemy.UsesPressureBehavior ? $"攻击 {enemy.Attack}    护盾力 {enemy.Defense}\n" : string.Empty;
             return $"生命 {enemy.CurrentHealth}/{enemy.MaxHealth}    护盾 {shield}\n"
                 + stats
                 + $"位次 {view.Controller.GetLivingOrder(enemy)}    射程 {enemy.AttackRange}\n"
-                + $"下一步：{enemy.NextIntentDescription}" + distance;
+                + $"下一步：{enemy.NextIntentDescription}"
+                + (enemy.HasVulnerability ? "\n破绽：下一次伤害行动额外承受4点伤害，不叠加。" : "")
+                + (enemy.IsCharging ? $"\n打断进度：{enemy.ChargeDamage}/{enemy.BreakThreshold}（实际生命伤害）" : "") + distance;
         }
 
         private string DescribeCharacter(BattleUnitState ally)
         {
-            string skill = ally.EquippedSkill == null ? "空槽" : ally.EquippedSkill.displayName;
+            var blessings = new StringBuilder();
+            var actions = new[] { BattleActionKind.Standby, BattleActionKind.Rotate, BattleActionKind.Flip };
+            foreach (BattleActionKind action in actions)
+            {
+                SkillDefinition blessing = ally.GetBlessing(action);
+                blessings.AppendLine(ActionName(action) + "祝福：" + (blessing == null ? "空槽" : blessing.displayName));
+            }
+            blessings.Append($"治疗次数 {ally.HealingChargesRemaining}/2");
             string standby = ally.HasUsedStandby ? "本回合已静置" : ally.HasChangedFormThisTurn ? "本回合已变换形态，无法静置" : "本回合可静置";
-            return $"生命 {ally.CurrentHealth}/{ally.MaxHealth}    护盾 {ally.CurrentArmor}/{ally.MaxArmor}\n"
-                + $"攻击 {ally.Attack}    防御 {ally.Defense}    辅助 {ally.Support}\n"
+            return $"生命 {ally.CurrentHealth}/{ally.MaxHealth}    护盾 {ally.CurrentArmor}（下次我方回合开始清除）\n"
+                + $"攻击 {ally.Attack}    护盾力 {ally.Defense}    回血力 {ally.Support}\n"
                 + $"位次 {view.Controller.GetLivingOrder(ally)}    射程 {ally.AttackRange}\n\n"
                 + $"当前形态：{ally.CurrentForm.name}\n"
                 + $"正面职业：{ally.FrontTop.name} / {ally.FrontBottom.name}\n背面形态：{ally.BackForm.name}\n\n"
-                + $"{standby}\n技能：{skill}";
+                + $"{standby}\n{blessings}";
         }
 
         private RectTransform FindUnitRect(BattleUnitState unit)

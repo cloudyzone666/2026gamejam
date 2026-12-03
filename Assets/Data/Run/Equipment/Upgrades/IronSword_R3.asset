@@ -23,3 +23,4 @@ MonoBehaviour:
   attack: 4
   health: 0
   armor: 0
+  support: 0

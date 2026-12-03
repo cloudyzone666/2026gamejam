@@ -33,7 +33,8 @@ namespace CardCards.Run
         public int formationIndex;
         public bool isBack;
         public bool frontReversed;
-        public string skillId;
+        public string skillId; // Legacy only. New rules use the three operation slots.
+        public string[] blessingIds = new string[3];
         public List<RunEquippedItemSnapshot> equipment = new List<RunEquippedItemSnapshot>();
     }
 
@@ -59,6 +60,8 @@ namespace CardCards.Run
                     ally.health < 0 || ally.armor < 0 || ally.formationIndex < 0 || ally.formationIndex >= allies.Count ||
                     !positions.Add(ally.formationIndex) || ally.equipment == null)
                     return Fail("角色存档的定义、实例、生命、护盾或站位无效。", out error);
+                if (ally.blessingIds == null || ally.blessingIds.Length != 3)
+                    return Fail("角色祝福槽存档必须为三个操作槽。", out error);
                 var slots = new HashSet<int>();
                 foreach (RunEquippedItemSnapshot item in ally.equipment)
                 {
@@ -93,11 +96,15 @@ namespace CardCards.Run
         public List<string> recruitOptions = new List<string>();
         public bool recruitResolved;
         public string chosenRecruitId;
+        public List<string> recruitBlessingOptions = new List<string>();
+        public bool recruitBlessingResolved;
+        public string chosenRecruitBlessingId;
+        public bool ChoosingRecruitBlessing => recruitRequired && recruitResolved && !recruitBlessingResolved;
         // An empty choice plus a resolved flag means this reward was skipped.
         public string chosenEquipmentId;
         public string chosenSkillId;
         public bool IsRecruitmentComplete => !recruitRequired || recruitResolved;
-        public bool IsComplete => equipmentResolved && skillResolved && IsRecruitmentComplete;
+        public bool IsComplete => equipmentResolved && skillResolved && IsRecruitmentComplete && !ChoosingRecruitBlessing;
 
         public bool TryResolveEquipment(string definitionId, out string error)
         {
@@ -133,6 +140,10 @@ namespace CardCards.Run
                 !ValidChoice(equipmentResolved, chosenEquipmentId, equipmentOptions) ||
                 !ValidChoice(skillResolved, chosenSkillId, skillOptions))
             { error = "奖励存档存在空 ID、重复候选或非法兑现状态。"; return false; }
+            if (!ValidOptions(recruitBlessingOptions) || (recruitRequired && recruitBlessingOptions.Count != 3) ||
+                (!recruitResolved && recruitBlessingResolved) ||
+                (recruitBlessingResolved && (string.IsNullOrEmpty(chosenRecruitBlessingId) || !recruitBlessingOptions.Contains(chosenRecruitBlessingId))))
+            { error = "招募祝福候选或选择状态无效。"; return false; }
             if (!ValidOptions(recruitOptions) ||
                 (recruitRequired && (recruitOptions.Count != 3 ||
                     (recruitResolved != !string.IsNullOrEmpty(chosenRecruitId)) ||
@@ -161,7 +172,7 @@ namespace CardCards.Run
     [Serializable]
     public sealed class RunProgress
     {
-        public const int CurrentFormatVersion = 3;
+        public const int CurrentFormatVersion = 4;
         public int formatVersion = CurrentFormatVersion;
         public string runId = Guid.NewGuid().ToString("N");
         public string savedAtUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
@@ -175,9 +186,19 @@ namespace CardCards.Run
         public RunPartySnapshot party;
         public RunPartySnapshot battleCheckpoint;
         public RunRewardState rewards;
+        public List<string> startingBlessingOptions = new List<string>();
+        public bool startingBlessingResolved = true;
+        public string chosenStartingBlessingId;
+        public bool ChoosingStartingBlessing => !startingBlessingResolved;
 
         public bool TryValidate(out string error)
         {
+            if (startingBlessingOptions == null || (startingBlessingOptions.Count != 0 && startingBlessingOptions.Count != 3) ||
+                new HashSet<string>(startingBlessingOptions).Count != startingBlessingOptions.Count ||
+                startingBlessingOptions.Exists(string.IsNullOrWhiteSpace) ||
+                (!startingBlessingResolved && (startingBlessingOptions.Count != 3 || stage != RunStage.Map || completedNodeIds == null || completedNodeIds.Count != 0)) ||
+                (!string.IsNullOrEmpty(chosenStartingBlessingId) && (!startingBlessingResolved || !startingBlessingOptions.Contains(chosenStartingBlessingId))))
+                return Fail("开局祝福候选或选择状态无效。", out error);
             if (formatVersion != CurrentFormatVersion)
                 return Fail("存档版本不受支持：" + formatVersion + "。", out error);
             if (!Guid.TryParseExact(runId, "N", out _) ||

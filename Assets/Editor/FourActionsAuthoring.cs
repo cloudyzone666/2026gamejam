@@ -22,7 +22,8 @@ namespace CardCards.EditorTools
         [MenuItem("Card Cards/Authoring/Apply Four Actions Scene")]
         public static void Apply()
         {
-            // Keep the old entry point safe after the book migration: it must not reset battle data or portraits.
+            // UI-only entry point. Approved blessing content is rebuilt through RunAuthoring.Apply;
+            // never call the historical scene/data generator here.
             BookUiAuthoring.Apply();
         }
 

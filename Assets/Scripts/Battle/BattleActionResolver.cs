@@ -4,7 +4,6 @@ using UnityEngine;
 
 namespace CardCards.Battle
 {
-    // Planning never changes an actor. Every effect resolves before the action changes form.
     internal sealed class BattleEffectStep
     {
         public EffectKind Kind;
@@ -15,6 +14,11 @@ namespace CardCards.Battle
         public int TargetCount = 1;
         public int Repetitions = 1;
         public bool IsSkill;
+        public bool RequiresVulnerable;
+        public bool ApplyVulnerable;
+        public bool ExecuteBonus;
+        public bool ExcludeSelf;
+        public int AttackValue;
     }
 
     internal sealed class BattleActionPlan
@@ -26,117 +30,106 @@ namespace CardCards.Battle
 
     internal static class BattleActionResolver
     {
+        // Planning reads destination attributes but never mutates forms, resources or targets.
+        // The controller resolves profession terms, changes form once, then resolves blessings.
         internal static BattleActionPlan BuildPlan(BattleUnitState actor, BattleActionKind action,
             Func<EffectTarget, EffectKind, int> availableTargets = null)
         {
             var plan = new BattleActionPlan();
-            // Profession terms keep their original triggering form and precede skills.
+            FormDefinition destination = actor.CurrentForm;
             switch (action)
             {
                 case BattleActionKind.Standby:
-                    Add(plan, actor.CurrentForm.standby, actor.Attack, actor.CurrentForm.name);
+                    Add(plan, actor, actor.CurrentForm, actor.CurrentForm.standby);
                     break;
                 case BattleActionKind.Rotate:
-                    FormDefinition lower = actor.IsRotated ? actor.FrontTop : actor.FrontBottom;
-                    int lowerAttack = actor.GetAttack(lower);
-                    Add(plan, lower.rotation, lowerAttack, lower.name);
+                    destination = actor.IsRotated ? actor.FrontTop : actor.FrontBottom;
+                    Add(plan, actor, destination, destination.rotation);
                     break;
                 case BattleActionKind.Flip:
                     if (!actor.IsBack)
                     {
-                        Add(plan, actor.BackForm.flip, actor.GetAttack(actor.BackForm), actor.BackForm.name);
+                        destination = actor.BackForm;
+                        Add(plan, actor, destination, destination.flip);
                     }
                     else
                     {
-                        FormDefinition upper = actor.IsRotated ? actor.FrontBottom : actor.FrontTop;
-                        FormDefinition bottom = actor.IsRotated ? actor.FrontTop : actor.FrontBottom;
-                        Add(plan, upper.flip, actor.GetAttack(upper), upper.name);
-                        Add(plan, bottom.flip, actor.GetAttack(bottom), bottom.name);
+                        destination = actor.IsRotated ? actor.FrontBottom : actor.FrontTop;
+                        Add(plan, actor, destination, destination.flip);
+                        FormDefinition lower = actor.IsRotated ? actor.FrontTop : actor.FrontBottom;
+                        Add(plan, actor, lower, lower.flip);
                     }
                     break;
             }
-            AssignBaseTargets(plan);
-
-            SkillDefinition skill = actor.EquippedSkill;
-            if (skill == null) return plan;
-            foreach (SkillTriggerDefinition trigger in skill.triggers)
-            {
-                if (trigger.action != action) continue;
-                foreach (int index in trigger.effectIndices)
+            SkillDefinition blessing = actor.GetBlessing(action);
+            if (blessing != null && blessing.triggers != null)
+                foreach (SkillTriggerDefinition trigger in blessing.triggers)
                 {
-                    SkillEffectDefinition effect = skill.effects[index];
-                    int stat = effect.kind == EffectKind.Damage ? actor.GetAttack(actor.CurrentForm) :
-                        effect.kind == EffectKind.Heal ? actor.Support : actor.Defense;
-                    var step = new BattleEffectStep
+                    if (trigger == null || trigger.action != action) continue;
+                    foreach (int index in trigger.effectIndices)
                     {
-                        Kind = effect.kind, Target = effect.target, Source = skill.displayName,
-                        Value = Mathf.Max(0, Mathf.FloorToInt(stat * effect.scaling)),
-                        TargetCount = effect.targetCount, Repetitions = 1 + effect.additionalRepeats, IsSkill = true
-                    };
-                    if (IsSingle(step.Target))
-                    {
-                        // Keep one impossible request when no target exists; the controller rejects it.
-                        if (availableTargets != null)
-                            step.TargetCount = Mathf.Max(1, Mathf.Min(step.TargetCount, availableTargets(step.Target, step.Kind)));
-                        BattleEffectStep previous = plan.Steps.Count > 0 ? plan.Steps[plan.Steps.Count - 1] : null;
-                        // Consecutive single-target profession/skill effects share one selection.
-                        // Explicit double-target effects retain their own distinct target group.
-                        if (effect.targetCount == 1 && previous != null && previous.Target == step.Target &&
-                            previous.TargetCount == 1 && previous.TargetIndex >= 0)
+                        SkillEffectDefinition effect = blessing.effects[index];
+                        plan.Steps.Add(new BattleEffectStep
                         {
-                            step.TargetIndex = previous.TargetIndex;
-                        }
-                        else
-                        {
-                            step.TargetIndex = plan.TargetRules.Count;
-                            int group = step.TargetIndex;
-                            for (int target = 0; target < step.TargetCount; target++)
-                            {
-                                plan.TargetRules.Add(step.Target);
-                                plan.TargetGroups.Add(group);
-                            }
-                        }
+                            Kind = effect.kind, Target = effect.target, Source = blessing.displayName,
+                            Value = Mathf.Max(0, Mathf.FloorToInt(Stat(actor, destination, effect.kind) * effect.scaling) + effect.amount),
+                            IsSkill = true, RequiresVulnerable = effect.requiresVulnerable,
+                            ApplyVulnerable = effect.applyVulnerable, ExecuteBonus = effect.executeBonus,
+                            ExcludeSelf = effect.excludeSelf, AttackValue = actor.GetAttack(destination)
+                        });
                     }
-                    plan.Steps.Add(step);
                 }
-            }
+            AssignTargets(plan);
             return plan;
         }
 
+        // Vulnerability is an action-wide resource and is handled by the controller, not per hit.
         internal static void Apply(BattleEffectStep effect, BattleUnitState target)
         {
+            int value = effect.Value;
             switch (effect.Kind)
             {
-                case EffectKind.Damage: target.ApplyDamage(effect.Value); break;
-                case EffectKind.Heal: target.Heal(effect.Value); break;
-                case EffectKind.GainArmor: target.GainArmor(effect.Value); break;
+                case EffectKind.Damage:
+                    if (effect.ExecuteBonus && target.CurrentHealth <= 2 * effect.AttackValue)
+                        value += effect.AttackValue;
+                    target.ApplyDamage(value);
+                    break;
+                case EffectKind.Heal: target.Heal(value); break;
+                case EffectKind.GainArmor: target.GainArmor(value); break;
             }
         }
+
+        private static int Stat(BattleUnitState actor, FormDefinition form, EffectKind kind) =>
+            kind == EffectKind.Damage ? actor.GetAttack(form) :
+            kind == EffectKind.Heal ? actor.GetSupport(form) : actor.GetDefense(form);
 
         private static bool IsSingle(EffectTarget target) =>
             target == EffectTarget.AllySingle || target == EffectTarget.EnemySingle;
 
-        private static void AssignBaseTargets(BattleActionPlan plan)
+        private static void AssignTargets(BattleActionPlan plan)
         {
-            EffectTarget? previousRule = null;
-            int targetIndex = -1;
+            BattleEffectStep previous = null;
             foreach (BattleEffectStep step in plan.Steps)
             {
                 if (IsSingle(step.Target))
                 {
-                    if (previousRule != step.Target)
+                    // A self effect between two enemy effects does not request another enemy click.
+                    // An ally single-target segment does, so mixed-team targeting stays explicit.
+                    if (previous != null && previous.Target == step.Target)
+                        step.TargetIndex = previous.TargetIndex;
+                    else
                     {
-                        targetIndex = plan.TargetRules.Count;
+                        step.TargetIndex = plan.TargetRules.Count;
                         plan.TargetRules.Add(step.Target);
-                        plan.TargetGroups.Add(targetIndex);
+                        plan.TargetGroups.Add(step.TargetIndex);
                     }
-                    step.TargetIndex = targetIndex;
+                    previous = step;
                 }
-                previousRule = step.Target;
             }
         }
 
-        private static void Add(BattleActionPlan plan, EffectDefinition[] effects, int attack, string source)
+        private static void Add(BattleActionPlan plan, BattleUnitState actor, FormDefinition form,
+            EffectDefinition[] effects)
         {
             if (effects == null) return;
             foreach (EffectDefinition effect in effects)
@@ -144,8 +137,9 @@ namespace CardCards.Battle
                 if (effect == null) continue;
                 plan.Steps.Add(new BattleEffectStep
                 {
-                    Kind = effect.kind, Target = effect.target, Source = source,
-                    Value = Mathf.Max(0, Mathf.FloorToInt(attack * effect.scaling) + effect.amount)
+                    Kind = effect.kind, Target = effect.target, Source = form.name,
+                    Value = Mathf.Max(0, Mathf.FloorToInt(Stat(actor, form, effect.kind) * effect.scaling) + effect.amount),
+                    AttackValue = actor.GetAttack(form)
                 });
             }
         }

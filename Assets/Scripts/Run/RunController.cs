@@ -48,7 +48,7 @@ namespace CardCards.Run
             get
             {
                 RunProgress available = IsAtTitle ? savePreview : Progress;
-                if (available == null) return "暂无可继续的冒险";
+                if (available == null) return LegacySaveExists ? "旧规则冒险已保留，不能在祝福规则中继续；请开始新冒险。" : "暂无可继续的冒险";
                 string state = available.stage == RunStage.Won ? "已通关" : available.stage == RunStage.Lost ? "已败北" : "进行中";
                 string time = DateTimeOffset.TryParse(available.savedAtUtc, out DateTimeOffset saved)
                     ? saved.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "未知";
@@ -57,6 +57,18 @@ namespace CardCards.Run
         }
         public string LastMessage { get; private set; } = string.Empty;
         public string SavePath => saves == null ? string.Empty : saves.MainPath;
+        public bool LegacySaveExists
+        {
+            get
+            {
+                foreach (string legacyChapter in new[] { "forest_run_24_v2", "forest_chapter_1" })
+                {
+                    string path = Path.Combine(Application.persistentDataPath, "CardCards", legacyChapter, "run.json");
+                    if (File.Exists(path) || File.Exists(path + ".bak") || File.Exists(path + ".terminal")) return true;
+                }
+                return false;
+            }
+        }
         public bool IsInitialized => initialized;
         public RunMapNode CurrentNode => Progress == null ? null : Progress.map.GetNode(Progress.currentNodeId);
 
@@ -111,6 +123,18 @@ namespace CardCards.Run
                     randomState = new RunRandom(seed).State,
                     stage = RunStage.Map, party = CreateInitialParty()
                 };
+                var startingRandom = new RunRandom(next.randomState);
+                next.startingBlessingResolved = false;
+                foreach (BattleActionKind action in new[] { BattleActionKind.Standby, BattleActionKind.Rotate, BattleActionKind.Flip })
+                {
+                    var options = new List<SkillDefinition>();
+                    foreach (SkillDefinition blessing in chapter.skills)
+                        if (blessing != null && (int)blessing.rarity == 0 && blessing.triggers.Length == 1 && blessing.triggers[0].action == action)
+                            options.Add(blessing);
+                    if (options.Count == 0) throw new InvalidOperationException("缺少对应操作的普通开局祝福：" + action);
+                    next.startingBlessingOptions.Add(options[startingRandom.Next(options.Count)].contentId);
+                }
+                next.randomState = startingRandom.State;
                 // Construct and validate every runtime object before replacing the previous adventure.
                 BuildRestoredParty(next.party, null, out var units, out var backpack, out var enemies);
                 if (!saves.ReplaceWithNewRun(next, out string error))
@@ -124,7 +148,7 @@ namespace CardCards.Run
                 MarkSaved();
                 battle.SetExternalEquipmentPermission(false);
                 view.ResetSelection();
-                LastMessage = "选择第一场战斗的路线。";
+                LastMessage = "先为初始角色选择一个普通祝福；三个选项分别对应静置、旋转、翻面。";
                 view.Refresh();
                 RefreshMenuState();
             }
@@ -175,7 +199,7 @@ namespace CardCards.Run
                 IsPaused = false;
                 if (loaded.stage != RunStage.Preparation)
                     battle.RestoreSettlementPhase(loaded.stage == RunStage.Lost ? BattlePhase.Defeat : BattlePhase.Victory);
-                battle.SetExternalEquipmentPermission(loaded.stage == RunStage.Rewards);
+                battle.SetExternalEquipmentPermission(loaded.stage == RunStage.Rewards || loaded.ChoosingStartingBlessing);
                 LastMessage = string.IsNullOrEmpty(error) ? "已继续上次旅程。" : error;
                 MenuMessage = error;
                 view.ResetSelection();
@@ -185,7 +209,7 @@ namespace CardCards.Run
             }
             catch (Exception exception)
             {
-                MenuMessage = "存档所需的角色、装备或技能配置无法接入当前章节，原文件已保留：" + exception.Message;
+                MenuMessage = "存档所需的角色、装备或祝福配置无法接入当前章节，原文件已保留：" + exception.Message;
                 saveMenu.Refresh();
                 return false;
             }
@@ -194,7 +218,7 @@ namespace CardCards.Run
 
         public bool EnterNode(string id)
         {
-            if (!CanAdvance || Progress == null || Progress.stage != RunStage.Map) return false;
+            if (!CanAdvance || Progress == null || Progress.stage != RunStage.Map || Progress.ChoosingStartingBlessing) return false;
             RunMapNode node = Progress.map.GetNode(id);
             if (node == null || !Progress.map.GetAvailableNodes(Progress.currentNodeId).Contains(node)) return false;
             RunEncounterDefinition encounter = chapter.EncounterFor(node);
@@ -240,7 +264,15 @@ namespace CardCards.Run
             else if (result == BattlePhase.Victory)
             {
                 if (Progress.completedNodeIds.Contains(Progress.currentNodeId)) return;
-                foreach (BattleUnitState ally in battle.Allies) ally.ReviveAfterBattle();
+                int battleNumber = CurrentNode.layer + 1;
+                foreach (BattleUnitState ally in battle.Allies)
+                {
+                    ally.ReviveAfterBattle();
+                    ally.ClearArmor();
+                    if (battleNumber == 8 || battleNumber == 16)
+                        ally.Heal(Mathf.Max(0, ally.MaxHealth / 2 - ally.CurrentHealth));
+                    else ally.Heal(battleNumber == 4 || battleNumber == 12 || battleNumber == 20 ? 4 : 2);
+                }
                 Progress.party = CaptureParty();
                 Progress.completedNodeIds.Add(Progress.currentNodeId);
                 int tier = chapter.rewardTiers[CurrentNode.layer];
@@ -249,15 +281,23 @@ namespace CardCards.Run
                     if (definition != null && (int)definition.rarity + 1 == tier) equipment.Add(definition.contentId);
                 var skills = new List<RunSkillRewardEntry>();
                 foreach (SkillDefinition definition in chapter.skills)
-                    if (definition != null && (int)definition.rarity + 1 == tier)
-                        skills.Add(new RunSkillRewardEntry(definition.contentId, ProfessionCategory(definition.requiredProfession)));
+                    if (definition != null && definition.triggers != null && definition.triggers.Length == 1)
+                    {
+                        bool empty = false;
+                        foreach (BattleUnitState ally in battle.Allies)
+                            if (ally.GetBlessing(definition.triggers[0].action) == null) empty = true;
+                        skills.Add(new RunSkillRewardEntry(definition.contentId, -1) { rarity = (int)definition.rarity, fillsEmptySlot = empty });
+                    }
                 var random = new RunRandom(Progress.randomState);
-                Progress.rewards = RunRewardService.Generate(random, equipment, skills);
+                Progress.rewards = RunRewardService.Generate(random, equipment, skills, 3, CurrentNode.layer / 8, CurrentNode.isBoss ? 3 : battleNumber == 4 || battleNumber == 12 || battleNumber == 20 ? 2 : 0);
                 Progress.rewards.nodeId = Progress.currentNodeId;
                 int completed = Progress.completedNodeIds.Count;
                 if (chapter.usePressureEncounters && (completed == 4 || completed == 8 || completed == 16))
                 {
                     Progress.rewards.recruitRequired = true;
+                    var normal = skills.FindAll(x => x.rarity == 0);
+                    Progress.rewards.recruitBlessingOptions = RunRewardService.Generate(random, null, normal).skillOptions;
+                    if (Progress.rewards.recruitBlessingOptions.Count != 3) throw new InvalidOperationException("普通招募祝福不足三个。");
                     var candidates = new List<string>();
                     foreach (AllyDefinition ally in chapter.partyTemplate.allies)
                         if (ally != null && !candidates.Contains(ally.contentId)) candidates.Add(ally.contentId);
@@ -293,7 +333,7 @@ namespace CardCards.Run
         public bool ClaimEquipment(int index)
         {
             RunRewardState rewards = ActiveRewards();
-            if (rewards == null || !rewards.IsRecruitmentComplete || rewards.equipmentResolved || index < 0 || index >= rewards.equipmentOptions.Count) return false;
+            if (rewards == null || !rewards.IsRecruitmentComplete || rewards.ChoosingRecruitBlessing || rewards.equipmentResolved || index < 0 || index >= rewards.equipmentOptions.Count) return false;
             EquipmentDefinition definition = chapter.FindEquipment(rewards.equipmentOptions[index]);
             rewardTransaction = true;
             try
@@ -310,8 +350,27 @@ namespace CardCards.Run
 
         public bool ClaimSkill(string id, int allyIndex)
         {
+            if (CanAdvance && Progress != null && Progress.ChoosingStartingBlessing)
+            {
+                if (allyIndex != 0 || !Progress.startingBlessingOptions.Contains(id)) return false;
+                SkillDefinition blessing = chapter.FindSkill(id);
+                rewardTransaction = true;
+                try
+                {
+                    if (!battle.TryEquipSkill(battle.Allies[0], blessing, out string error)) { Show(error); return false; }
+                    Progress.chosenStartingBlessingId = id;
+                    Progress.startingBlessingResolved = true;
+                    battle.SetExternalEquipmentPermission(false);
+                    LastMessage = "开局祝福已装配，选择第一场战斗的路线。";
+                    view.ResetSelection();
+                    return CommitReward();
+                }
+                finally { rewardTransaction = false; }
+            }
             RunRewardState rewards = ActiveRewards();
-            if (rewards == null || !rewards.IsRecruitmentComplete || rewards.skillResolved || !rewards.skillOptions.Contains(id) ||
+            if (rewards == null || !rewards.IsRecruitmentComplete ||
+                (rewards.ChoosingRecruitBlessing ? !rewards.recruitBlessingOptions.Contains(id) || allyIndex != battle.Allies.Count - 1
+                    : rewards.skillResolved || !rewards.skillOptions.Contains(id)) ||
                 allyIndex < 0 || allyIndex >= battle.Allies.Count) return false;
             SkillDefinition skill = chapter.FindSkill(id);
             BattleUnitState ally = battle.Allies[allyIndex];
@@ -320,9 +379,15 @@ namespace CardCards.Run
             {
                 string error = string.Empty;
                 if (skill == null || !ally.IsAlive || !battle.TryEquipSkill(ally, skill, out error))
-                { Show(skill == null ? "技能定义不存在。" : !ally.IsAlive ? "阵亡角色不能接收技能。" : error); return false; }
-                if (!rewards.TryResolveSkill(id, out error)) throw new InvalidOperationException(error);
+                { Show(skill == null ? "祝福定义不存在。" : !ally.IsAlive ? "阵亡角色不能接收祝福。" : error); return false; }
+                if (rewards.ChoosingRecruitBlessing)
+                {
+                    rewards.chosenRecruitBlessingId = id;
+                    rewards.recruitBlessingResolved = true;
+                }
+                else if (!rewards.TryResolveSkill(id, out error)) throw new InvalidOperationException(error);
                 LastMessage = $"{ally.Name} 已装配 {skill.displayName}。";
+                view.ResetSelection();
                 return CommitReward();
             }
             finally { rewardTransaction = false; }
@@ -331,15 +396,15 @@ namespace CardCards.Run
         public void SkipEquipment()
         {
             RunRewardState rewards = ActiveRewards();
-            if (rewards != null && rewards.IsRecruitmentComplete && rewards.TryResolveEquipment(null, out _))
+            if (rewards != null && rewards.IsRecruitmentComplete && !rewards.ChoosingRecruitBlessing && rewards.TryResolveEquipment(null, out _))
             { LastMessage = "已跳过装备奖励。"; CommitReward(); }
         }
 
         public void SkipSkill()
         {
             RunRewardState rewards = ActiveRewards();
-            if (rewards != null && rewards.IsRecruitmentComplete && rewards.TryResolveSkill(null, out _))
-            { LastMessage = "已跳过技能奖励，原技能保留。"; CommitReward(); }
+            if (rewards != null && rewards.IsRecruitmentComplete && !rewards.ChoosingRecruitBlessing && rewards.TryResolveSkill(null, out _))
+            { LastMessage = "已跳过祝福奖励，原祝福保留。"; CommitReward(); }
         }
 
         public void ContinueAfterRewards()
@@ -363,7 +428,7 @@ namespace CardCards.Run
         public bool ClaimRecruit(int index)
         {
             RunRewardState rewards = ActiveRewards();
-            if (rewards == null || rewards.IsRecruitmentComplete || index < 0 || index >= rewards.recruitOptions.Count || battle.Allies.Count >= 4)
+            if (rewards == null || rewards.recruitResolved || rewards.IsRecruitmentComplete || index < 0 || index >= rewards.recruitOptions.Count || battle.Allies.Count >= 4)
                 return false;
             AllyDefinition definition = chapter.FindAlly(rewards.recruitOptions[index]);
             rewardTransaction = true;
@@ -373,7 +438,7 @@ namespace CardCards.Run
                 if (definition == null || !battle.TryRecruit(definition, out error))
                 { Show(definition == null ? "招募角色配置不存在。" : error); return false; }
                 if (!rewards.TryResolveRecruit(definition.contentId, out error)) throw new InvalidOperationException(error);
-                LastMessage = $"{definition.name} 已加入，队伍 {battle.Allies.Count}/4 人。现在领取装备与技能奖励。";
+                LastMessage = $"{definition.name} 已加入，队伍 {battle.Allies.Count}/4 人。请先为新队员选择一个普通祝福，再领取本战奖励。";
                 return CommitReward();
             }
             finally { rewardTransaction = false; }
@@ -400,7 +465,10 @@ namespace CardCards.Run
                     definitionId = unit.SourceDefinition.contentId, instanceId = unit.InstanceId,
                     formationIndex = i, health = unit.CurrentHealth, armor = unit.CurrentArmor,
                     isBack = unit.IsBack, frontReversed = unit.IsRotated,
-                    skillId = unit.EquippedSkill == null ? string.Empty : unit.EquippedSkill.contentId
+                    blessingIds = new[] {
+                        unit.Blessings[0] == null ? string.Empty : unit.Blessings[0].contentId,
+                        unit.Blessings[1] == null ? string.Empty : unit.Blessings[1].contentId,
+                        unit.Blessings[2] == null ? string.Empty : unit.Blessings[2].contentId }
                 };
                 for (int slot = 0; slot < unit.EquipmentGrids.Count; slot++)
                     foreach (InventoryPlacement placement in unit.EquipmentGrids[slot].Placements)
@@ -442,9 +510,18 @@ namespace CardCards.Run
                     if (item.slotIndex >= unit.EquipmentGrids.Count) throw new InvalidOperationException("装备槽无效。" );
                     AddRestoredItem(unit.EquipmentGrids[item.slotIndex], item);
                 }
-                SkillDefinition skill = string.IsNullOrEmpty(saved.skillId) ? null : chapter.FindSkill(saved.skillId);
-                if (!string.IsNullOrEmpty(saved.skillId) && skill == null) throw new InvalidOperationException("技能定义缺失：" + saved.skillId);
-                unit.RestorePersistentState(saved.health, saved.armor, saved.isBack, saved.frontReversed, skill);
+                var blessings = new SkillDefinition[3];
+                if (saved.blessingIds == null || saved.blessingIds.Length != 3) throw new InvalidOperationException("祝福槽存档缺失。");
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    string id = saved.blessingIds[slot];
+                    blessings[slot] = string.IsNullOrEmpty(id) ? null : chapter.FindSkill(id);
+                    if (!string.IsNullOrEmpty(id) && blessings[slot] == null) throw new InvalidOperationException("祝福定义缺失：" + id);
+                    if (blessings[slot] != null && (blessings[slot].triggers == null || blessings[slot].triggers.Length != 1 ||
+                        (int)blessings[slot].triggers[0].action != slot)) throw new InvalidOperationException("祝福操作槽不匹配：" + id);
+                }
+                unit.RestorePersistentState(saved.health, saved.armor, saved.isBack, saved.frontReversed, null);
+                unit.RestoreBlessings(blessings);
                 units.Add(unit);
             }
             backpack = new InventoryGridState(5, 3, "全队背包");
@@ -573,7 +650,7 @@ namespace CardCards.Run
             }
             catch (Exception exception)
             {
-                MenuMessage = "存档所需的角色、装备或技能配置缺失，原文件已保留：" + exception.Message;
+                MenuMessage = "存档所需的角色、装备或祝福配置缺失，原文件已保留：" + exception.Message;
             }
         }
 

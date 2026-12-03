@@ -22,6 +22,8 @@ namespace CardCards.Battle
         private bool battleInitialized;
         private bool externalEquipmentPermission;
         private int actionPoints;
+        private int battleActionCapacity = 2;
+        private bool hasReorganized;
         private BattleActionKind pendingAction;
         private BattleActionPlan pendingPlan;
 
@@ -39,17 +41,7 @@ namespace CardCards.Battle
             get => Mathf.Min(actionPoints, MaxActionPoints);
             private set => actionPoints = Mathf.Clamp(value, 0, MaxActionPoints);
         }
-        // Fallen party members stay in allies for persistence, but grant no action points.
-        public int MaxActionPoints
-        {
-            get
-            {
-                int count = 0;
-                foreach (BattleUnitState ally in allies)
-                    if (ally.IsAlive) count++;
-                return count;
-            }
-        }
+        public int MaxActionPoints => battleActionCapacity;
         // List order is the formation. Dead units remain identifiable and do not occupy a living rank.
         public IReadOnlyList<BattleUnitState> Allies => allies;
         public IReadOnlyList<BattleUnitState> Enemies => enemies;
@@ -66,6 +58,7 @@ namespace CardCards.Battle
 
         private void Start()
         {
+            if (battleInitialized && view == null) return;
             if (view == null)
             {
                 Debug.LogError("BattleController 缺少 BattleView 场景引用。", this);
@@ -133,14 +126,19 @@ namespace CardCards.Battle
             if (ActionPoints < ActionCost(kind)) return Refuse("行动点不足。", out reason);
             if (kind == BattleActionKind.Reorganize)
             {
+                if (hasReorganized) return Refuse("本回合已经调整过。", out reason);
                 reason = string.Empty;
                 return true;
             }
             if (SelectedAlly == null || !allies.Contains(SelectedAlly) || !SelectedAlly.IsAlive)
                 return Refuse("请先选择存活的我方角色。", out reason);
             if (SelectedAlly.HasUsedStandby) return Refuse("该角色静置后本回合已收手。", out reason);
-            if ((kind == BattleActionKind.Standby || kind == BattleActionKind.Rotate) && SelectedAlly.IsBack)
-                return Refuse("背面不能静置或旋转，只能翻回正面。", out reason);
+            if (kind == BattleActionKind.Rotate && SelectedAlly.IsBack)
+                return Refuse("背面不能旋转，可以静置或翻回正面。", out reason);
+            if (kind == BattleActionKind.Rotate && SelectedAlly.HasUsedRotation)
+                return Refuse("本回合已经旋转过。", out reason);
+            if (kind == BattleActionKind.Flip && SelectedAlly.HasUsedFlip)
+                return Refuse("本回合已经翻面过。", out reason);
             if (kind == BattleActionKind.Standby && SelectedAlly.HasChangedFormThisTurn)
                 return Refuse("本回合旋转或翻面后不能静置。", out reason);
             return HasLegalPlanTargets(BuildActionPlan(SelectedAlly, kind), out reason);
@@ -157,6 +155,7 @@ namespace CardCards.Battle
             if (kind == BattleActionKind.Reorganize)
             {
                 ActionPoints--;
+                hasReorganized = true;
                 Phase = BattlePhase.Reorganizing;
                 Log("进入整顿：可调整站位和装备，完成后主动退出。");
                 RefreshView();
@@ -215,9 +214,11 @@ namespace CardCards.Battle
             BattleStarting?.Invoke();
             if (IsSuspended) return;
             externalEquipmentPermission = false;
+            battleActionCapacity = Mathf.Max(2, allies.Count);
+            hasReorganized = false;
             ActionPoints = MaxActionPoints;
             TurnNumber = 1;
-            foreach (BattleUnitState ally in allies) ally.ResetTurn();
+            foreach (BattleUnitState ally in allies) ally.ResetBattleResources();
             Phase = BattlePhase.PlayerTurn;
             Log($"战斗开始：我方回合，行动点 {ActionPoints} / {MaxActionPoints}。");
             view?.BeginTurnPresentation(Phase);
@@ -227,6 +228,7 @@ namespace CardCards.Battle
         public void EndPlayerTurn()
         {
             if (!CanAct(BattlePhase.PlayerTurn)) return;
+            foreach (BattleUnitState enemy in enemies) enemy.AdvanceVulnerability();
             SelectedAlly = null;
             ClearPendingAction();
             ActiveEnemy = null;
@@ -244,8 +246,7 @@ namespace CardCards.Battle
             if (!CanAct(BattlePhase.Reorganizing)) return;
             Phase = BattlePhase.PlayerTurn;
             Log("已退出整顿。");
-            if (ActionPoints == 0) EndPlayerTurn();
-            else RefreshView();
+            RefreshView();
         }
 
         public void RestartBattle()
@@ -286,11 +287,11 @@ namespace CardCards.Battle
 
         public bool TryEquipSkill(BattleUnitState recipient, SkillDefinition skill, out string error)
         {
-            if (!CanModifyEquipment) return OperationFailed("只能在整备、整顿或领奖时装配技能。", out error);
+            if (!CanModifyEquipment || Phase == BattlePhase.Reorganizing) return OperationFailed("只能在战前或领奖时装配祝福。", out error);
             if (recipient == null || !allies.Contains(recipient))
-                return OperationFailed("技能接收者不属于当前队伍。", out error);
+                return OperationFailed("祝福接收者不属于当前队伍。", out error);
             if (!recipient.TryEquipSkill(skill, out error)) return OperationFailed(error, out error);
-            Log($"{recipient.Name} 已装配 {skill.displayName}，原技能已移除。");
+            Log($"{recipient.Name} 已装配 {skill.displayName}，替换对应操作祝福。");
             PartyChanged?.Invoke();
             RefreshView();
             return true;
@@ -378,7 +379,7 @@ namespace CardCards.Battle
             externalEquipmentPermission = false;
             foreach (BattleUnitState ally in allies) ally.ResetTurn();
             Phase = BattlePhase.Preparation;
-            Log("战前整备：生命、护盾、形态、站位、装备和技能沿用上一战。");
+            Log("战前整备：生命、形态、站位、装备和祝福延续；开战清盾并恢复治疗次数。");
             RefreshView();
         }
 
@@ -482,14 +483,32 @@ namespace CardCards.Battle
                 }
 
                 int amount = enemy.NextIntentAmount;
-                bool defending = enemy.NextIntentKind == EnemyIntentKind.Defend;
+                string intentDescription = enemy.NextIntentDescription;
+                EnemyIntentKind intent = enemy.NextIntentKind;
+                bool defending = intent == EnemyIntentKind.Defend;
                 // Advance the cursor at the commit point so disabling cannot repeat a resolved hit.
                 enemyCursor++;
                 bool reached = CanReach(enemy, target);
                 if (defending) enemy.GainArmor(amount);
-                else if (reached) target.ApplyDamage(amount);
+                else if (intent == EnemyIntentKind.Protect)
+                {
+                    BattleUnitState protectedUnit = null;
+                    foreach (BattleUnitState candidate in enemies)
+                        if (candidate.IsAlive && candidate != enemy && (protectedUnit == null || candidate.CurrentHealth < protectedUnit.CurrentHealth)) protectedUnit = candidate;
+                    (protectedUnit ?? enemy).GainArmor(amount);
+                }
+                else if (intent == EnemyIntentKind.Empower)
+                {
+                    BattleUnitState empowered = null;
+                    foreach (BattleUnitState candidate in enemies)
+                        if (candidate.IsAlive && candidate != enemy && (empowered == null || candidate.Attack > empowered.Attack)) empowered = candidate;
+                    // A self-cast ends this same action; keep two subsequent actions.
+                    (empowered ?? enemy).Empower(amount, empowered == null ? 3 : 2);
+                }
+                else if (intent == EnemyIntentKind.Charge) enemy.BeginCharge();
+                else if (intent == EnemyIntentKind.Attack && reached) target.ApplyDamage(amount);
                 enemy.AdvanceIntent();
-                Log(defending ? $"{enemy.Name} 防御，获得 {amount} 点护盾。"
+                Log(intent != EnemyIntentKind.Attack ? $"{enemy.Name} {intentDescription}。"
                     : reached ? $"{enemy.Name} 对前排 {target.Name} 造成 {amount} 点伤害。" +
                     (!target.IsAlive ? " 目标已倒下。" : string.Empty) : $"{enemy.Name} 射程内没有目标，跳过行动。");
                 bool finished = TryFinishBattle();
@@ -506,7 +525,11 @@ namespace CardCards.Battle
             SelectedAlly = null;
             TurnNumber++;
             foreach (BattleUnitState ally in allies)
+            {
+                ally.ClearArmor();
                 ally.ResetTurn();
+            }
+            hasReorganized = false;
             ActionPoints = MaxActionPoints;
             Phase = BattlePhase.PlayerTurn;
             Log($"我方新回合：行动点回满 {MaxActionPoints}，行动标记已清空。");
@@ -600,17 +623,10 @@ namespace CardCards.Battle
         {
             if (!AuthorizeEquipmentGrid(source, out error) || !AuthorizeEquipmentGrid(destination, out error))
                 return OperationFailed(error, out error);
-            BattleUnitState recipient = destination.Owner;
-            int previousMaxHealth = recipient != null ? recipient.MaxHealth : 0;
             if (!InventoryGridState.TryTransfer(source, destination, item, x, y, rotated, out error))
                 return OperationFailed(error, out error);
             source.Owner?.RecalculateStats();
             if (!ReferenceEquals(source.Owner, destination.Owner)) destination.Owner?.RecalculateStats();
-            // Only a real health-cap increase from equipping during preparation restores health.
-            // Keep recalculation itself neutral for combat, form changes, unequipping and save restore.
-            if (Phase == BattlePhase.Preparation && recipient != null &&
-                !ReferenceEquals(source, destination) && recipient.MaxHealth > previousMaxHealth)
-                recipient.Heal(recipient.MaxHealth - recipient.CurrentHealth);
             Log($"{item.Definition.displayName} 已移至{destination.Name}。");
             PartyChanged?.Invoke();
             RefreshView();
@@ -728,6 +744,24 @@ namespace CardCards.Battle
             });
         }
 
+        public string PreviewAction(BattleUnitState actor, BattleActionKind action)
+        {
+            if (actor == null || actor.IsEnemy || action == BattleActionKind.Reorganize) return string.Empty;
+            BattleActionPlan plan = BuildActionPlan(actor, action);
+            var parts = new List<string>();
+            foreach (BattleEffectStep step in plan.Steps)
+            {
+                string target = step.Target == EffectTarget.Self ? "自身" :
+                    step.Target == EffectTarget.AllySingle ? "队友" : step.Target == EffectTarget.AllyAll ? "全队" :
+                    step.Target == EffectTarget.EnemyAll ? "射程内敌全体" : "敌单体";
+                string suffix = step.ApplyVulnerable ? "＋破绽" : step.ExecuteBonus ? $"（生命≤{2 * step.AttackValue}追加{step.AttackValue}）" : string.Empty;
+                if (step.RequiresVulnerable) suffix += "（命中破绽目标时）";
+                if (step.Kind == EffectKind.Heal && actor.HealingChargesRemaining == 0) suffix += "（治疗次数耗尽）";
+                parts.Add($"{target}{EffectName(step.Kind)}{step.Value}{suffix}");
+            }
+            return string.Join("；", parts);
+        }
+
         private void CommitAction()
         {
             BattleUnitState actor = SelectedAlly;
@@ -749,33 +783,67 @@ namespace CardCards.Battle
             ClearPendingAction();
             ActionPoints -= ActionCost(action);
             Log($"{actor.Name} {ActionName(action)}。");
+            var vulnerableAtStart = new HashSet<BattleUnitState>();
+            var vulnerabilityUsed = new HashSet<BattleUnitState>();
+            var applyVulnerability = new HashSet<BattleUnitState>();
+            foreach (BattleUnitState enemy in enemies)
+                if (enemy.HasVulnerability) vulnerableAtStart.Add(enemy);
+            bool hitVulnerable = false;
+            bool formChanged = false;
+            bool healed = false;
+            bool canHeal = actor.HealingChargesRemaining > 0;
             foreach (BattleEffectStep step in plan.Steps)
             {
                 if (!actor.IsAlive) break;
+                if (step.IsSkill && !formChanged)
+                {
+                    ChangeForm(actor, action);
+                    formChanged = true;
+                }
+                if (step.RequiresVulnerable && !hitVulnerable) continue;
+                if (step.Kind == EffectKind.Heal && !canHeal) continue;
                 // Repetitions keep this original selection; defeated targets are skipped without replacement.
                 var originalTargets = new List<BattleUnitState>(ResolveTargets(actor, step, targets));
+                if (step.Kind == EffectKind.Damage && step.Target == EffectTarget.EnemyAll)
+                    originalTargets.RemoveAll(target => !target.IsAlive || !CanReach(actor, target));
                 for (int repeat = 0; repeat < step.Repetitions && actor.IsAlive; repeat++)
                 {
                     foreach (BattleUnitState target in originalTargets)
                     {
                         if (!target.IsAlive) continue;
-                        // Previous hits may remove a front unit, so distance uses current compact ranks.
+                        if (step.ExcludeSelf && target == actor) continue;
+                        // Group targets were fixed before this effect; kills cannot add new targets.
                         if (step.Kind == EffectKind.Damage && target.IsEnemy != actor.IsEnemy && !CanReach(actor, target))
                             continue;
+                        if (step.Kind == EffectKind.Heal && target.CurrentHealth < target.MaxHealth && step.Value > 0) healed = true;
+                        if (step.Kind == EffectKind.Damage && step.Value > 0 && vulnerableAtStart.Contains(target))
+                        {
+                            hitVulnerable = true;
+                            if (vulnerabilityUsed.Add(target))
+                            {
+                                target.ConsumeVulnerability();
+                                target.ApplyDamage(4);
+                                Log($"破绽 → {target.Name}：追加伤害 4。");
+                            }
+                        }
+                        int resolvedValue = step.Value;
+                        if (step.ExecuteBonus && target.CurrentHealth <= 2 * step.AttackValue) resolvedValue += step.AttackValue;
                         BattleActionResolver.Apply(step, target);
-                        Log($"{step.Source} → {target.Name}：{EffectName(step.Kind)} {step.Value}" +
+                        if (step.ApplyVulnerable && target.IsAlive) applyVulnerability.Add(target);
+                        Log($"{step.Source} → {target.Name}：{EffectName(step.Kind)} {resolvedValue}" +
                             (!target.IsAlive ? "，目标已倒下。" : "。"));
                     }
                 }
             }
-            // Finish profession, equipment and skill effects before changing form once.
-            ChangeForm(actor, action);
+            if (!formChanged) ChangeForm(actor, action);
+            if (healed) actor.ConsumeHealingCharge();
+            foreach (BattleUnitState target in applyVulnerability)
+                if (target.IsAlive) target.ApplyVulnerability();
             if (action == BattleActionKind.Standby) actor.UseStandby();
             if (TryFinishBattle()) { RefreshView(); return; }
             Phase = BattlePhase.PlayerTurn;
             if (!actor.IsAlive) SelectedAlly = null;
-            if (ActionPoints == 0) EndPlayerTurn();
-            else RefreshView();
+            RefreshView();
         }
 
         private IEnumerable<BattleUnitState> ResolveTargets(BattleUnitState actor, BattleEffectStep step,
@@ -860,7 +928,7 @@ namespace CardCards.Battle
 
         private static string EffectName(EffectKind kind)
         {
-            return kind == EffectKind.Damage ? "伤害" : kind == EffectKind.Heal ? "回复生命" : "增加护甲";
+            return kind == EffectKind.Damage ? "伤害" : kind == EffectKind.Heal ? "回复生命" : "获得护盾";
         }
 
         private bool CanAct(BattlePhase requiredPhase)

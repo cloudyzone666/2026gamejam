@@ -47,8 +47,13 @@ namespace CardCards.Run
         private BattleUnitState lastInspected;
         private int lastDefense;
         private int lastSupport;
+        private int lastHealingCharges;
         private SkillDefinition lastSkill;
         private bool lastResultPresentation;
+        private Text rewardTitle;
+        private Text equipmentRewardTitle;
+        private Text blessingRewardTitle;
+        private Color rewardPanelColor;
 
         public bool MapVisible => mapPanel != null && mapPanel.activeSelf;
         public bool RewardsVisible => rewardPanel != null && rewardPanel.activeSelf;
@@ -58,7 +63,16 @@ namespace CardCards.Run
         {
             controller = owner;
             Font font = BattleView.GetInterfaceFont();
-            foreach (Text label in GetComponentsInChildren<Text>(true)) label.font = font;
+            foreach (Text label in GetComponentsInChildren<Text>(true))
+            {
+                label.font = font;
+                label.text = label.text.Replace("技能", "祝福");
+            }
+            rewardTitle = rewardPanel.transform.Find("Title")?.GetComponent<Text>();
+            equipmentRewardTitle = rewardPanel.transform.Find("EquipmentTitle")?.GetComponent<Text>();
+            blessingRewardTitle = rewardPanel.transform.Find("SkillTitle")?.GetComponent<Text>();
+            Image rewardBackground = rewardPanel.GetComponent<Image>();
+            if (rewardBackground != null) rewardPanelColor = rewardBackground.color;
             for (int i = 0; i < equipmentChoices.Length; i++)
             {
                 int index = i;
@@ -109,7 +123,7 @@ namespace CardCards.Run
             if (lastResultPresentation != controller.BattleView.IsResultPresentationPlaying) Refresh();
             BattleUnitState inspected = controller.BattleView.InfoPanel.InspectedAlly;
             if (!ReferenceEquals(lastInspected, inspected) || inspected != null &&
-                (lastDefense != inspected.Defense || lastSupport != inspected.Support || lastSkill != inspected.EquippedSkill))
+                (lastDefense != inspected.Defense || lastSupport != inspected.Support || lastHealingCharges != inspected.HealingChargesRemaining || lastSkill != inspected.EquippedSkill))
                 RefreshSkillSlot();
         }
 
@@ -128,15 +142,22 @@ namespace CardCards.Run
             }
             RunProgress progress = controller.Progress;
             bool presentingResult = lastResultPresentation;
-            bool map = !presentingResult && (progress.stage == RunStage.Map || inspectingMap);
+            bool startingBlessing = progress.ChoosingStartingBlessing;
+            bool map = !presentingResult && !startingBlessing && (progress.stage == RunStage.Map || inspectingMap);
+            bool choosingRecruitBlessing = progress.rewards != null && progress.rewards.ChoosingRecruitBlessing;
+            bool mandatoryBlessing = startingBlessing || choosingRecruitBlessing;
             bool recruiting = !presentingResult && progress.stage == RunStage.Rewards && progress.rewards != null && !progress.rewards.IsRecruitmentComplete;
             if (!recruiting) CloseRecruitPreview();
             mapPanel.SetActive(map);
             recruitPanel.SetActive(recruiting);
-            rewardPanel.SetActive(!presentingResult && progress.stage == RunStage.Rewards && !recruiting && !map && !arrangingRewards);
+            rewardPanel.SetActive(!presentingResult && (startingBlessing || progress.stage == RunStage.Rewards && !recruiting && !map && !arrangingRewards));
             endingPanel.SetActive(!presentingResult && (progress.stage == RunStage.Won || progress.stage == RunStage.Lost));
             if (presentingResult) detailsPanel.SetActive(false);
-            viewMapButton.interactable = !controller.Battle.IsPresenting && !recruiting && (progress.stage == RunStage.Preparation || progress.stage == RunStage.Rewards);
+            viewMapButton.gameObject.SetActive(!mandatoryBlessing && !recruiting);
+            equippedSkillButton.gameObject.SetActive(!mandatoryBlessing);
+            runHeader.gameObject.SetActive(!mandatoryBlessing);
+            messageText.gameObject.SetActive(!mandatoryBlessing);
+            viewMapButton.interactable = !controller.Battle.IsPresenting && !recruiting && !startingBlessing && (progress.stage == RunStage.Preparation || progress.stage == RunStage.Rewards);
             Label(viewMapButton).text = progress.stage == RunStage.Rewards
                 ? (arrangingRewards ? "返回奖励" : "整理背包") : "查看地图";
             viewMapButton.transform.SetAsLastSibling();
@@ -144,7 +165,7 @@ namespace CardCards.Run
             messageText.text = controller.LastMessage;
             if (map) DrawMap();
             if (recruiting) RefreshRecruitment();
-            else if (!presentingResult && progress.stage == RunStage.Rewards) RefreshRewards();
+            else if (!presentingResult && (startingBlessing || progress.stage == RunStage.Rewards)) RefreshRewards();
             if (endingPanel.activeSelf)
                 endingText.text = progress.stage == RunStage.Won
                     ? $"通关\n{controller.Chapter.displayName}\n{progress.map.battleCount} 场战斗已完成"
@@ -199,13 +220,13 @@ namespace CardCards.Run
                 RunEncounterDefinition encounter = controller.Chapter.EncounterFor(node);
                 string name = encounter == null ? "战斗" : encounter.displayName;
                 if (controller.Chapter.usePressureEncounters && encounter != null)
-                    name = $"{encounter.enemies.Length} 敌 · 压力 {RunEncounterGenerator.PressureForBattle(node.layer + 1)}";
+                    name = encounter.displayName;
                 int health = 0, armor = 0;
                 if (encounter != null)
                     foreach (EnemyDefinition enemy in encounter.enemies) { health += enemy.maxHealth; armor += enemy.maxArmor; }
                 Label(button).text = (completed ? "已过 " : "") + (node.layer + 1) + (node.isBoss ? " · Boss " : " · ") + name
-                    + (controller.Chapter.usePressureEncounters ? $"\n生命 {health} · {controller.Chapter.rewardTiers[node.layer]}档技能"
-                        : $"\n生命{health} / 盾{armor} · {controller.Chapter.rewardTiers[node.layer]}档技能");
+                    + (controller.Chapter.usePressureEncounters ? $"\n生命 {health} · 祝福奖励"
+                        : $"\n生命{health} / 盾{armor} · 祝福奖励");
                 string id = node.id;
                 button.onClick.AddListener(() => { inspectingMap = false; controller.EnterNode(id); });
             }
@@ -278,26 +299,41 @@ namespace CardCards.Run
             var preview = new BattleUnitState(definition, false);
             return $"正面职业：{definition.frontTop.name} / {definition.frontBottom.name}\n背面形态：{definition.back.name}\n\n"
                 + $"初始生命 {preview.MaxHealth}　初始护盾 {preview.MaxArmor}\n"
-                + $"攻击 {preview.Attack}　防御 {preview.Defense}　辅助 {preview.Support}\n射程 {preview.AttackRange}\n\n"
-                + "初始装备：无\n技能：空槽\n\n点击角色卡加入队伍";
+                + $"攻击 {preview.Attack}　护盾力 {preview.Defense}　回血力 {preview.Support}\n射程 {preview.AttackRange}\n\n"
+                + "初始装备：无\n祝福：加入后选择一个普通祝福\n\n点击角色卡加入队伍";
         }
 
         private void SelectSkill(int index)
         {
             if (controller == null || controller.Progress == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting) return;
-            RunRewardState rewards = controller.Progress.rewards;
-            if (rewards == null || rewards.skillResolved || index < 0 || index >= rewards.skillOptions.Count) return;
-            selectedSkillId = rewards.skillOptions[index];
+            RunRewardState rewards = DisplayedRewards();
+            if (rewards == null) return;
+            List<string> options = rewards.ChoosingRecruitBlessing ? rewards.recruitBlessingOptions : rewards.skillOptions;
+            if ((!rewards.ChoosingRecruitBlessing && rewards.skillResolved) || index < 0 || index >= options.Count) return;
+            selectedSkillId = options[index];
             RefreshRewards();
+        }
+
+        private RunRewardState DisplayedRewards()
+        {
+            if (controller.Progress.ChoosingStartingBlessing)
+                return new RunRewardState { skillOptions = controller.Progress.startingBlessingOptions, equipmentResolved = true };
+            return controller.Progress.rewards;
         }
 
         private void RefreshRewards()
         {
-            RunRewardState rewards = controller.Progress.rewards;
+            RunRewardState rewards = DisplayedRewards();
             if (rewards == null) return;
+            bool startingBlessing = controller.Progress.ChoosingStartingBlessing;
+            bool recruitBlessing = rewards.ChoosingRecruitBlessing;
+            bool mandatoryBlessing = startingBlessing || recruitBlessing;
+            UpdateRewardLayout(startingBlessing, recruitBlessing);
+            List<string> blessingOptions = recruitBlessing ? rewards.recruitBlessingOptions : rewards.skillOptions;
+            bool blessingResolved = !recruitBlessing && rewards.skillResolved;
             for (int i = 0; i < equipmentChoices.Length; i++)
             {
-                bool exists = i < rewards.equipmentOptions.Count;
+                bool exists = !recruitBlessing && i < rewards.equipmentOptions.Count;
                 equipmentChoices[i].gameObject.SetActive(exists);
                 equipmentChoices[i].interactable = exists && !rewards.equipmentResolved;
                 EquipmentDefinition item = exists ? controller.Chapter.FindEquipment(rewards.equipmentOptions[i]) : null;
@@ -308,33 +344,80 @@ namespace CardCards.Run
             }
             for (int i = 0; i < skillChoices.Length; i++)
             {
-                bool exists = i < rewards.skillOptions.Count;
+                bool exists = i < blessingOptions.Count;
                 skillChoices[i].gameObject.SetActive(exists);
-                skillChoices[i].interactable = exists && !rewards.skillResolved;
-                SkillDefinition skill = exists ? controller.Chapter.FindSkill(rewards.skillOptions[i]) : null;
+                skillChoices[i].interactable = exists && !blessingResolved;
+                SkillDefinition skill = exists ? controller.Chapter.FindSkill(blessingOptions[i]) : null;
                 if (skill != null)
-                    Label(skillChoices[i]).text = (selectedSkillId == skill.contentId ? "▶ " : "") + DescribeSkill(skill, false);
+                {
+                    Text label = Label(skillChoices[i]);
+                    label.text = (selectedSkillId == skill.contentId ? "▶ " : "") + DescribeSkill(skill, false);
+                    label.resizeTextForBestFit = true;
+                    label.resizeTextMinSize = 10;
+                    label.resizeTextMaxSize = 17;
+                    label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                }
             }
-            SkillDefinition selected = rewards.skillResolved ? null : controller.Chapter.FindSkill(selectedSkillId);
+            SkillDefinition selected = blessingResolved ? null : controller.Chapter.FindSkill(selectedSkillId);
             for (int i = 0; i < recipientChoices.Length; i++)
             {
-                bool exists = selected != null && i < controller.Battle.Allies.Count;
+                bool exists = selected != null && i < controller.Battle.Allies.Count && (!recruitBlessing || i == controller.Battle.Allies.Count - 1);
                 recipientChoices[i].gameObject.SetActive(exists);
                 if (!exists) continue;
                 BattleUnitState ally = controller.Battle.Allies[i];
                 bool can = ally.CanEquipSkill(selected, out string reason);
                 recipientChoices[i].interactable = can;
+                SkillDefinition previous = selected.triggers.Length == 0 ? null : ally.GetBlessing(selected.triggers[0].action);
                 Label(recipientChoices[i]).text = $"{ally.Name}\n" + (can
-                    ? ally.EquippedSkill == null ? "装入空槽" : "替换 " + ally.EquippedSkill.displayName
-                    : ally.IsAlive ? "正面职业不符" : "已阵亡");
+                    ? previous == null ? "装入对应空槽" : "替换 " + previous.displayName + "\n" + DescribeSkill(previous, false)
+                    : reason);
+                Text recipientLabel = Label(recipientChoices[i]);
+                recipientLabel.resizeTextForBestFit = true;
+                recipientLabel.resizeTextMinSize = 10;
+                recipientLabel.resizeTextMaxSize = 16;
+                recipientLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
             }
-            skipEquipment.interactable = !rewards.equipmentResolved;
-            skipSkill.interactable = !rewards.skillResolved;
+            skipEquipment.gameObject.SetActive(!mandatoryBlessing);
+            skipSkill.gameObject.SetActive(!mandatoryBlessing);
+            continueButton.gameObject.SetActive(!mandatoryBlessing);
+            skipEquipment.interactable = !startingBlessing && !recruitBlessing && !rewards.equipmentResolved;
+            skipSkill.interactable = !startingBlessing && !recruitBlessing && !rewards.skillResolved;
             continueButton.interactable = rewards.IsComplete;
             Label(continueButton).text = controller.CurrentNode != null && controller.CurrentNode.layer == controller.Progress.map.battleCount - 1
                 ? "完成旅程" : controller.CurrentNode != null && controller.CurrentNode.isBoss ? "进入下一张地图" : "继续选路";
-            rewardHint.text = controller.LastMessage + "\n" + (selected == null ? "技能先选一项，再选择接收角色；两组奖励可分别跳过。"
-                : "选择可装配角色，旧技能将被替换；没有可用角色时可以跳过。" );
+            rewardHint.text = mandatoryBlessing
+                ? (startingBlessing ? "选择一项祝福，再点击下方初始角色确认。\n祝福在对应操作后触发；此选择不能跳过。"
+                    : "选择一项普通祝福，再点击下方新队员确认。\n完成后领取本战装备与祝福奖励；此选择不能跳过。")
+                : controller.LastMessage + "\n" + (selected == null ? "祝福先选一项，再选择接收角色；两组奖励可分别跳过。"
+                    : "选择可装配角色，对应操作的旧祝福将被替换；也可跳过。");
+        }
+
+        private void UpdateRewardLayout(bool starting, bool recruitingBlessing)
+        {
+            bool mandatory = starting || recruitingBlessing;
+            if (rewardTitle != null) rewardTitle.text = starting ? "选择开局祝福" : recruitingBlessing ? "为新队员选择祝福" : "战斗胜利 · 选择奖励";
+            if (equipmentRewardTitle != null) equipmentRewardTitle.gameObject.SetActive(!mandatory);
+            if (blessingRewardTitle != null)
+            {
+                blessingRewardTitle.text = mandatory ? "普通祝福 · 三选一" : "祝福 · 三选一";
+                SetRewardRect(blessingRewardTitle.rectTransform, mandatory ? 640 : 940, 94, mandatory ? 800 : 510, 34);
+            }
+            for (int i = 0; i < skillChoices.Length; i++)
+                SetRewardRect((RectTransform)skillChoices[i].transform, mandatory ? 640 : 940, 175 + i * 115, mandatory ? 800 : 520, 100);
+            for (int i = 0; i < recipientChoices.Length; i++)
+                SetRewardRect((RectTransform)recipientChoices[i].transform, mandatory ? 640 : 722 + i * 147,
+                    555, mandatory ? 400 : 138, 62);
+            Image background = rewardPanel.GetComponent<Image>();
+            if (background != null)
+                background.color = mandatory ? new Color(rewardPanelColor.r, rewardPanelColor.g, rewardPanelColor.b, .98f) : rewardPanelColor;
+        }
+
+        private static void SetRewardRect(RectTransform rect, float x, float y, float width, float height)
+        {
+            rect.anchorMin = rect.anchorMax = new Vector2(0, 1);
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
         }
 
         private static void RefreshEquipmentRewardIcon(Button button, EquipmentDefinition item)
@@ -393,41 +476,42 @@ namespace CardCards.Run
             lastInspected = controller.BattleView.InfoPanel.InspectedAlly;
             lastDefense = lastInspected == null ? 0 : lastInspected.Defense;
             lastSupport = lastInspected == null ? 0 : lastInspected.Support;
+            lastHealingCharges = lastInspected == null ? 0 : lastInspected.HealingChargesRemaining;
             lastSkill = lastInspected == null ? null : lastInspected.EquippedSkill;
-            Label(equippedSkillButton).text = lastInspected == null ? "技能槽 · 请选择角色"
-                : $"技能 · {(lastInspected.EquippedSkill == null ? "空" : lastInspected.EquippedSkill.displayName)}\n防御 {lastInspected.Defense}　辅助 {lastInspected.Support}";
+            Label(equippedSkillButton).text = lastInspected == null ? "祝福槽 · 请选择角色" : BlessingSummary(lastInspected, false);
+            Label(equippedSkillButton).resizeTextForBestFit = true;
+            Label(equippedSkillButton).resizeTextMinSize = 10;
+        }
+
+        private static string BlessingSummary(BattleUnitState ally, bool full)
+        {
+            var text = new StringBuilder();
+            var actions = new[] { BattleActionKind.Standby, BattleActionKind.Rotate, BattleActionKind.Flip };
+            string[] names = { "静置", "旋转", "翻面" };
+            for (int i = 0; i < actions.Length; i++)
+            {
+                SkillDefinition blessing = ally.GetBlessing(actions[i]);
+                if (i > 0) text.AppendLine();
+                text.Append(names[i]).Append("：").Append(blessing == null ? "空槽" : full ? DescribeSkill(blessing, true) : blessing.displayName);
+            }
+            text.Append($"\n治疗次数 {ally.HealingChargesRemaining}/2");
+            return text.ToString();
         }
 
         private void ShowEquippedSkill()
         {
             if (lastInspected == null || controller == null || controller.IsAtTitle || controller.IsPaused || controller.HasPendingSave || controller.Battle.IsPresenting) return;
-            detailsText.text = $"{lastInspected.Name}\n攻击 {lastInspected.Attack}　防御 {lastInspected.Defense}　辅助 {lastInspected.Support}\n\n"
-                + (lastInspected.EquippedSkill == null ? "技能槽为空。\n战后可从技能奖励中选择并装配一个技能。" : DescribeSkill(lastInspected.EquippedSkill, true));
+            detailsText.text = $"{lastInspected.Name}\n攻击力 {lastInspected.Attack}　护盾力 {lastInspected.Defense}　回血力 {lastInspected.Support}\n\n"
+                + BlessingSummary(lastInspected, true);
             detailsPanel.SetActive(true);
         }
 
         public static string DescribeSkill(SkillDefinition skill, bool full)
         {
-            if (skill == null) return "无技能";
-            var text = new StringBuilder($"{skill.displayName} · {ProfessionName(skill.requiredProfession)} · {((int)skill.rarity + 1)}档\n");
-            foreach (SkillTriggerDefinition trigger in skill.triggers)
-            {
-                text.Append(trigger.action == BattleActionKind.Standby ? "静置" : trigger.action == BattleActionKind.Rotate ? "旋转" : "翻面");
-                text.Append("：");
-                foreach (int index in trigger.effectIndices)
-                {
-                    if (index < 0 || index >= skill.effects.Length) continue;
-                    SkillEffectDefinition effect = skill.effects[index];
-                    string verb = effect.kind == EffectKind.Damage ? "伤害" : effect.kind == EffectKind.Heal ? "治疗" : "加盾";
-                    string target = effect.target == EffectTarget.EnemyAll || effect.target == EffectTarget.AllyAll ? "全体" : effect.targetCount + "目标";
-                    text.Append($"{target} {effect.scaling:0.0}×{verb}");
-                    if (effect.additionalRepeats > 0) text.Append($"，共{effect.additionalRepeats + 1}次");
-                    text.Append("；");
-                }
-                text.AppendLine();
-            }
-            if (full) text.Append("\n" + skill.description);
-            return text.ToString().TrimEnd();
+            if (skill == null) return "无祝福";
+            string operation = skill.triggers.Length == 0 ? "" : skill.triggers[0].action == BattleActionKind.Standby ? "静置"
+                : skill.triggers[0].action == BattleActionKind.Rotate ? "旋转" : "翻面";
+            return $"{skill.displayName} · {EquipmentRarityStyle.Name((EquipmentRarity)(int)skill.rarity)} · {operation}祝福\n{skill.description}";
         }
 
         public static string ProfessionName(string id)

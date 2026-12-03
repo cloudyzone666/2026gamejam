@@ -14,7 +14,7 @@ namespace CardCards.EditorTools
         private const string ArtRoot = "Assets/Art/Equipment/";
         private const string EquipmentRoot = "Assets/Data/Run/Equipment/";
         private static readonly string[] BaseNames = { "Charm", "Dagger", "IronSword", "LeatherArmor", "ScaleArmor", "WarMark" };
-        private static readonly float[] Multipliers = { 1f, 1.5f, 2f, 2.75f, 3.5f };
+        private static readonly float[] Multipliers = { 1f, 1.5f, 2f, 2.5f, 3f }; // Report-only legacy field; stats use fixed tables.
 
         [MenuItem("Card Cards/Authoring/Apply Equipment Art")]
         public static void Apply() => ApplyRarities();
@@ -57,6 +57,7 @@ namespace CardCards.EditorTools
                 EquipmentDefinition common = commons[i];
                 foreach (EquipmentDefinition definition in new[] { originals[i], common })
                 {
+                    EquipmentBalance.Apply(definition, name, 1);
                     definition.rarity = EquipmentRarity.Common;
                     definition.icon = sprites["Variants/" + name + "_R1"];
                     EditorUtility.SetDirty(definition);
@@ -70,7 +71,7 @@ namespace CardCards.EditorTools
                     upgrade.contentId = common.contentId + "_r" + tier;
                     upgrade.rarity = (EquipmentRarity)(tier - 1);
                     upgrade.icon = sprites["Variants/" + upgrade.name];
-                    ScaleBonuses(upgrade, Multipliers[tier - 1]);
+                    EquipmentBalance.Apply(upgrade, name, tier);
                     rewards.Add(Store(upgrade, EquipmentRoot + "Upgrades/" + upgrade.name + ".asset"));
                 }
             }

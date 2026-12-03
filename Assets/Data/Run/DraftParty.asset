@@ -17,15 +17,15 @@ MonoBehaviour:
     name: "\u65E0\u540D\u5251\u5BA2"
     portrait: {fileID: 21300000, guid: 7b2d3dd8e3f904c4e8235863247edef5, type: 3}
     baseHealth: 40
-    baseArmor: 6
+    baseArmor: 0
     attackRange: 2
-    initialAttack: 10
-    standbyBonusDamage: 6
+    initialAttack: 8
+    standbyBonusDamage: 0
     attackMultiplier: 1
     healthMultiplier: 1
     armorMultiplier: 1
     frontTop:
-      name: "\u5251\u58EB"
+      name: "剑士"
       professionId: melee
       initialAttack: 8
       initialDefense: 4
@@ -38,8 +38,8 @@ MonoBehaviour:
       standby:
       - kind: 0
         target: 3
-        amount: -2
-        scaling: 1
+        amount: 0
+        scaling: 0.5
       rotation:
       - kind: 0
         target: 3
@@ -48,51 +48,55 @@ MonoBehaviour:
       flip:
       - kind: 0
         target: 3
-        amount: -3
-        scaling: 1
+        amount: 0
+        scaling: 0.5
     frontBottom:
-      name: "\u5B88\u536B"
+      name: "守卫"
       professionId: shield
       initialAttack: 4
       initialDefense: 8
       initialSupport: 4
-      attackMultiplier: 0.9
+      attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
-      healthMultiplier: 1.2
-      armorMultiplier: 1.5
+      healthMultiplier: 1
+      armorMultiplier: 1
       standby:
-      - kind: 0
-        target: 3
-        amount: 1
-        scaling: 1
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
       rotation:
-      - kind: 0
-        target: 3
-        amount: 3
-        scaling: 1
-      flip:
-      - kind: 0
-        target: 3
+      - kind: 2
+        target: 0
         amount: 0
         scaling: 1
+      flip:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
     back:
-      name: "\u955C\u5F71"
+      name: "镜影"
       professionId: ranged
       initialAttack: 6
       initialDefense: 4
       initialSupport: 6
-      attackMultiplier: 1.1
+      attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
-      healthMultiplier: 0.9
+      healthMultiplier: 1
       armorMultiplier: 1
-      standby: []
+      standby:
+      - kind: 0
+        target: 3
+        amount: 0
+        scaling: 0.5
       rotation: []
       flip:
       - kind: 0
         target: 3
-        amount: 1
+        amount: 0
         scaling: 1
     startingEquipment: []
     equipmentSlots:
@@ -113,18 +117,18 @@ MonoBehaviour:
     name: "\u65E0\u540D\u5251\u5BA2\xB7\u5F71"
     portrait: {fileID: 21300000, guid: 7b2d3dd8e3f904c4e8235863247edef5, type: 3}
     baseHealth: 44
-    baseArmor: 4
+    baseArmor: 0
     attackRange: 3
-    initialAttack: 10
-    standbyBonusDamage: 6
+    initialAttack: 6
+    standbyBonusDamage: 0
     attackMultiplier: 1
     healthMultiplier: 1
     armorMultiplier: 1
     frontTop:
-      name: "\u5251\u58EB"
+      name: "剑士"
       professionId: melee
-      initialAttack: 8
-      initialDefense: 4
+      initialAttack: 6
+      initialDefense: 6
       initialSupport: 4
       attackMultiplier: 1
       defenseMultiplier: 1
@@ -134,8 +138,8 @@ MonoBehaviour:
       standby:
       - kind: 0
         target: 3
-        amount: -2
-        scaling: 1
+        amount: 0
+        scaling: 0.5
       rotation:
       - kind: 0
         target: 3
@@ -144,51 +148,55 @@ MonoBehaviour:
       flip:
       - kind: 0
         target: 3
-        amount: -3
-        scaling: 1
+        amount: 0
+        scaling: 0.5
     frontBottom:
-      name: "\u5B88\u536B"
+      name: "守卫"
       professionId: shield
-      initialAttack: 4
-      initialDefense: 8
+      initialAttack: 2
+      initialDefense: 10
       initialSupport: 4
-      attackMultiplier: 0.9
+      attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
-      healthMultiplier: 1.2
-      armorMultiplier: 1.5
+      healthMultiplier: 1
+      armorMultiplier: 1
+      standby:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+      rotation:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 1
+      flip:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+    back:
+      name: "镜影"
+      professionId: ranged
+      initialAttack: 4
+      initialDefense: 6
+      initialSupport: 6
+      attackMultiplier: 1
+      defenseMultiplier: 1
+      supportMultiplier: 1
+      healthMultiplier: 1
+      armorMultiplier: 1
       standby:
       - kind: 0
         target: 3
-        amount: 1
-        scaling: 1
-      rotation:
-      - kind: 0
-        target: 3
-        amount: 3
-        scaling: 1
-      flip:
-      - kind: 0
-        target: 3
         amount: 0
-        scaling: 1
-    back:
-      name: "\u955C\u5F71"
-      professionId: ranged
-      initialAttack: 6
-      initialDefense: 4
-      initialSupport: 6
-      attackMultiplier: 1.1
-      defenseMultiplier: 1
-      supportMultiplier: 1
-      healthMultiplier: 0.9
-      armorMultiplier: 1
-      standby: []
+        scaling: 0.5
       rotation: []
       flip:
       - kind: 0
         target: 3
-        amount: 1
+        amount: 0
         scaling: 1
     startingEquipment: []
     equipmentSlots:
@@ -208,19 +216,19 @@ MonoBehaviour:
   - contentId: draft_ally_3
     name: "\u65E0\u540D\u5251\u5BA2\xB7\u4E09"
     portrait: {fileID: 21300000, guid: 7b2d3dd8e3f904c4e8235863247edef5, type: 3}
-    baseHealth: 40
-    baseArmor: 6
+    baseHealth: 36
+    baseArmor: 0
     attackRange: 4
     initialAttack: 10
-    standbyBonusDamage: 6
+    standbyBonusDamage: 0
     attackMultiplier: 1
     healthMultiplier: 1
     armorMultiplier: 1
     frontTop:
-      name: "\u5251\u58EB"
+      name: "剑士"
       professionId: melee
-      initialAttack: 8
-      initialDefense: 4
+      initialAttack: 10
+      initialDefense: 2
       initialSupport: 4
       attackMultiplier: 1
       defenseMultiplier: 1
@@ -230,8 +238,8 @@ MonoBehaviour:
       standby:
       - kind: 0
         target: 3
-        amount: -2
-        scaling: 1
+        amount: 0
+        scaling: 0.5
       rotation:
       - kind: 0
         target: 3
@@ -240,51 +248,55 @@ MonoBehaviour:
       flip:
       - kind: 0
         target: 3
-        amount: -3
-        scaling: 1
+        amount: 0
+        scaling: 0.5
     frontBottom:
-      name: "\u5B88\u536B"
+      name: "守卫"
       professionId: shield
-      initialAttack: 4
-      initialDefense: 8
+      initialAttack: 6
+      initialDefense: 6
       initialSupport: 4
-      attackMultiplier: 0.9
+      attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
-      healthMultiplier: 1.2
-      armorMultiplier: 1.5
+      healthMultiplier: 1
+      armorMultiplier: 1
+      standby:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+      rotation:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 1
+      flip:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+    back:
+      name: "镜影"
+      professionId: ranged
+      initialAttack: 8
+      initialDefense: 2
+      initialSupport: 6
+      attackMultiplier: 1
+      defenseMultiplier: 1
+      supportMultiplier: 1
+      healthMultiplier: 1
+      armorMultiplier: 1
       standby:
       - kind: 0
         target: 3
-        amount: 1
-        scaling: 1
-      rotation:
-      - kind: 0
-        target: 3
-        amount: 3
-        scaling: 1
-      flip:
-      - kind: 0
-        target: 3
         amount: 0
-        scaling: 1
-    back:
-      name: "\u955C\u5F71"
-      professionId: ranged
-      initialAttack: 6
-      initialDefense: 4
-      initialSupport: 6
-      attackMultiplier: 1.1
-      defenseMultiplier: 1
-      supportMultiplier: 1
-      healthMultiplier: 0.9
-      armorMultiplier: 1
-      standby: []
+        scaling: 0.5
       rotation: []
       flip:
       - kind: 0
         target: 3
-        amount: 1
+        amount: 0
         scaling: 1
     startingEquipment: []
     equipmentSlots:
@@ -304,20 +316,20 @@ MonoBehaviour:
   - contentId: draft_ally_4
     name: "\u65E0\u540D\u5251\u5BA2\xB7\u56DB"
     portrait: {fileID: 21300000, guid: 7b2d3dd8e3f904c4e8235863247edef5, type: 3}
-    baseHealth: 44
-    baseArmor: 4
+    baseHealth: 40
+    baseArmor: 0
     attackRange: 5
-    initialAttack: 10
-    standbyBonusDamage: 6
+    initialAttack: 6
+    standbyBonusDamage: 0
     attackMultiplier: 1
     healthMultiplier: 1
     armorMultiplier: 1
     frontTop:
-      name: "\u5251\u58EB"
+      name: "剑士"
       professionId: melee
-      initialAttack: 8
+      initialAttack: 6
       initialDefense: 4
-      initialSupport: 4
+      initialSupport: 6
       attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
@@ -326,8 +338,8 @@ MonoBehaviour:
       standby:
       - kind: 0
         target: 3
-        amount: -2
-        scaling: 1
+        amount: 0
+        scaling: 0.5
       rotation:
       - kind: 0
         target: 3
@@ -336,51 +348,55 @@ MonoBehaviour:
       flip:
       - kind: 0
         target: 3
-        amount: -3
-        scaling: 1
+        amount: 0
+        scaling: 0.5
     frontBottom:
-      name: "\u5B88\u536B"
+      name: "守卫"
       professionId: shield
-      initialAttack: 4
+      initialAttack: 2
       initialDefense: 8
-      initialSupport: 4
-      attackMultiplier: 0.9
+      initialSupport: 6
+      attackMultiplier: 1
       defenseMultiplier: 1
       supportMultiplier: 1
-      healthMultiplier: 1.2
-      armorMultiplier: 1.5
+      healthMultiplier: 1
+      armorMultiplier: 1
+      standby:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+      rotation:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 1
+      flip:
+      - kind: 2
+        target: 0
+        amount: 0
+        scaling: 0.5
+    back:
+      name: "镜影"
+      professionId: ranged
+      initialAttack: 4
+      initialDefense: 4
+      initialSupport: 8
+      attackMultiplier: 1
+      defenseMultiplier: 1
+      supportMultiplier: 1
+      healthMultiplier: 1
+      armorMultiplier: 1
       standby:
       - kind: 0
         target: 3
-        amount: 1
-        scaling: 1
-      rotation:
-      - kind: 0
-        target: 3
-        amount: 3
-        scaling: 1
-      flip:
-      - kind: 0
-        target: 3
         amount: 0
-        scaling: 1
-    back:
-      name: "\u955C\u5F71"
-      professionId: ranged
-      initialAttack: 6
-      initialDefense: 4
-      initialSupport: 6
-      attackMultiplier: 1.1
-      defenseMultiplier: 1
-      supportMultiplier: 1
-      healthMultiplier: 0.9
-      armorMultiplier: 1
-      standby: []
+        scaling: 0.5
       rotation: []
       flip:
       - kind: 0
         target: 3
-        amount: 1
+        amount: 0
         scaling: 1
     startingEquipment: []
     equipmentSlots:

@@ -20,6 +20,7 @@ MonoBehaviour:
   width: 1
   height: 1
   canRotate: 0
-  attack: 2
-  health: 0
+  attack: 3
+  health: 2
   armor: 0
+  support: 0

@@ -336,37 +336,18 @@ namespace CardCards.Run
                     envelope.checksum, StringComparison.Ordinal))
                 { error = "存档完整性校验失败。"; return false; }
                 FormatHeader header = JsonUtility.FromJson<FormatHeader>(envelope.payload);
-                if (header == null || (header.formatVersion != 2 && header.formatVersion != RunProgress.CurrentFormatVersion))
+                if (header == null || header.formatVersion != RunProgress.CurrentFormatVersion)
                 { error = "存档版本不兼容：内容版本 " + (header == null ? 0 : header.formatVersion) + "，原文件已保留。"; failure = ReadFailure.UnsupportedVersion; return false; }
                 progress = JsonUtility.FromJson<RunProgress>(envelope.payload);
                 if (progress == null) { error = "存档内容为空。"; return false; }
                 if (!envelope.hasBattleCheckpoint) progress.battleCheckpoint = null;
                 if (!envelope.hasRewards) progress.rewards = null;
-                bool migrated = header.formatVersion == 2;
-                if (migrated)
-                {
-                    // A deterministic ID makes the v2 primary and its earlier
-                    // backup refer to the same run after either one is migrated.
-                    byte[] identity;
-                    using (SHA256 algorithm = SHA256.Create())
-                        identity = algorithm.ComputeHash(Encoding.UTF8.GetBytes(JsonUtility.ToJson(progress.map)));
-                    var guidBytes = new byte[16];
-                    Array.Copy(identity, guidBytes, guidBytes.Length);
-                    progress.runId = new Guid(guidBytes).ToString("N");
-                    progress.savedAtUtc = File.GetLastWriteTimeUtc(path).ToString("O", CultureInfo.InvariantCulture);
-                    progress.playedSeconds = 0;
-                    progress.formatVersion = RunProgress.CurrentFormatVersion;
-                }
-                else
-                {
-                    // Missing fields must not be filled by field initializers when
-                    // reading a damaged v3 file.
-                    progress.runId = header.runId;
-                    progress.savedAtUtc = header.savedAtUtc;
-                }
+                // Rule versions do not migrate mid-adventure. Old files remain untouched.
+                progress.runId = header.runId;
+                progress.savedAtUtc = header.savedAtUtc;
                 if (!progress.TryValidate(out error)) { progress = null; return false; }
                 failure = ReadFailure.None;
-                error = migrated ? "已读取版本 2 存档；首次保存时会保留原档并升级为版本 3。" : string.Empty;
+                error = string.Empty;
                 return true;
             }
             catch (Exception exception) when (IsExpectedFileError(exception))

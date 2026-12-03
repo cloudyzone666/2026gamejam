@@ -17,6 +17,15 @@ namespace CardCards.Battle
         private int intentIndex;
         private uint enemyIntentState;
         private EnemyIntentKind nextIntentKind;
+        private readonly SkillDefinition[] blessings = new SkillDefinition[3];
+        private EnemyDefinition enemyDefinition;
+        private bool phaseTwo;
+        private bool phaseTwoPending;
+        private int vulnerabilityTurns;
+        private int chargeDamage;
+        private bool chargeInterrupted;
+        private int empowerment;
+        private int empowermentTurns;
 
         public string Name { get; }
         public string InstanceId { get; }
@@ -31,7 +40,18 @@ namespace CardCards.Battle
         public int Attack { get; private set; }
         public int Defense { get; private set; }
         public int Support { get; private set; }
-        public SkillDefinition EquippedSkill { get; private set; }
+        public SkillDefinition EquippedSkill => blessings[0] ?? blessings[1] ?? blessings[2];
+        public IReadOnlyList<SkillDefinition> Blessings => blessings;
+        public int HealingChargesRemaining { get; private set; } = 2;
+        public bool HasUsedRotation { get; private set; }
+        public bool HasUsedFlip { get; private set; }
+        public bool HasVulnerability => vulnerabilityTurns > 0;
+        public bool UsesPattern => IsEnemy && enemyDefinition != null && enemyDefinition.archetype != EnemyArchetype.Legacy;
+        public bool IsCharging { get; private set; }
+        public int ChargeDamage => chargeDamage;
+        public int BreakThreshold => enemyDefinition == null ? 0 : enemyDefinition.breakThreshold;
+        public int SupportBonus => enemyDefinition == null ? 0 : enemyDefinition.supportBonus;
+        public EnemyArchetype Archetype => enemyDefinition == null ? EnemyArchetype.Legacy : enemyDefinition.archetype;
         public int StandbyDamage => IsEnemy ? 0 : GetStandbyDamage();
         public bool HasUsedStandby { get; private set; }
         public bool HasChangedFormThisTurn { get; private set; }
@@ -43,11 +63,10 @@ namespace CardCards.Battle
         public FormDefinition CurrentForm => IsEnemy ? null : IsBack ? BackForm : IsRotated ? FrontBottom : FrontTop;
         public bool IsAlive => CurrentHealth > 0;
         public bool UsesPressureBehavior => IsEnemy && usesPressureBehavior;
-        public EnemyIntentKind NextIntentKind => UsesPressureBehavior ? nextIntentKind : EnemyIntentKind.Attack;
-        public int NextIntentAmount => !IsEnemy ? 0 : usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
+        public EnemyIntentKind NextIntentKind => UsesPattern ? PatternKind : UsesPressureBehavior ? nextIntentKind : EnemyIntentKind.Attack;
+        public int NextIntentAmount => UsesPattern ? PatternAmount : !IsEnemy ? 0 : usesPressureBehavior ? pressureIntentAmount : intentDamage[intentIndex];
         public int NextIntentDamage => NextIntentKind == EnemyIntentKind.Attack ? NextIntentAmount : 0;
-        public string NextIntentDescription => NextIntentKind == EnemyIntentKind.Attack
-            ? $"攻击 {NextIntentAmount}" : $"防御 · 自身护盾 +{NextIntentAmount}";
+        public string NextIntentDescription => IntentDescription();
         public IReadOnlyList<EquipmentSlotDefinition> EquipmentSlots { get; }
         public IReadOnlyList<BuffDefinition> Buffs { get; }
         public IReadOnlyList<InventoryGridState> EquipmentGrids => equipmentGrids;
@@ -81,7 +100,7 @@ namespace CardCards.Battle
             RecalculateStats();
             // Equipment changes the opening maxima. Fill only after every item is installed.
             CurrentHealth = MaxHealth;
-            CurrentArmor = MaxArmor;
+            CurrentArmor = 0;
         }
 
         public BattleUnitState(EnemyDefinition source)
@@ -92,6 +111,7 @@ namespace CardCards.Battle
             InstanceId = Guid.NewGuid().ToString("N");
             Portrait = source.portrait;
             IsEnemy = true;
+            enemyDefinition = source;
             usesPressureBehavior = source.usePressureBehavior;
             pressureIntentAmount = usesPressureBehavior ? source.pressure * 3 : 0;
             behaviorPreference = source.behaviorPreference;
@@ -121,6 +141,17 @@ namespace CardCards.Battle
             int absorbed = Mathf.Min(CurrentArmor, damage);
             CurrentArmor -= absorbed;
             CurrentHealth = Mathf.Max(0, CurrentHealth - (damage - absorbed));
+            if (IsCharging)
+            {
+                chargeDamage += damage - absorbed;
+                if (chargeDamage >= BreakThreshold && !chargeInterrupted)
+                {
+                    chargeInterrupted = true;
+                    ApplyVulnerability();
+                }
+            }
+            if (UsesPattern && enemyDefinition.phasedBoss && !phaseTwo && CurrentHealth * 2 <= MaxHealth)
+                phaseTwoPending = true;
         }
 
         internal void UseStandby() => HasUsedStandby = true;
@@ -130,11 +161,14 @@ namespace CardCards.Battle
         {
             HasUsedStandby = false;
             HasChangedFormThisTurn = false;
+            HasUsedRotation = false;
+            HasUsedFlip = false;
         }
 
         internal void Rotate()
         {
             IsRotated = !IsRotated;
+            HasUsedRotation = true;
             HasChangedFormThisTurn = true;
             RecalculateStats();
         }
@@ -142,6 +176,7 @@ namespace CardCards.Battle
         internal void Flip()
         {
             IsBack = !IsBack;
+            HasUsedFlip = true;
             HasChangedFormThisTurn = true;
             RecalculateStats();
         }
@@ -154,15 +189,30 @@ namespace CardCards.Battle
         internal void GainArmor(int amount)
         {
             if (!IsAlive || amount <= 0) return;
-            CurrentArmor = UsesPressureBehavior
-                ? (int)Math.Min(int.MaxValue, (long)CurrentArmor + amount)
-                : Mathf.Min(MaxArmor, CurrentArmor + amount);
+            CurrentArmor = (int)Math.Min(int.MaxValue, (long)CurrentArmor + amount);
+            MaxArmor = Mathf.Max(MaxArmor, CurrentArmor);
         }
 
         public void ClearTemporaryEnemyArmor()
         {
-            if (UsesPressureBehavior) CurrentArmor = 0;
+            CurrentArmor = 0;
         }
+
+        public void ClearArmor() { CurrentArmor = 0; MaxArmor = 0; }
+        public void ResetBattleResources()
+        {
+            HealingChargesRemaining = 2;
+            ClearArmor();
+            vulnerabilityTurns = 0;
+            ResetTurn();
+        }
+        internal void ConsumeHealingCharge() { if (HealingChargesRemaining > 0) HealingChargesRemaining--; }
+        public void ApplyVulnerability() => vulnerabilityTurns = 2;
+        public void ConsumeVulnerability() => vulnerabilityTurns = 0;
+        internal void AdvanceVulnerability() { if (vulnerabilityTurns > 0) vulnerabilityTurns--; }
+        internal void Empower(int amount, int durationTurns = 2)
+        { empowerment = Mathf.Max(empowerment, amount); empowermentTurns = durationTurns; }
+        internal void BeginCharge() { IsCharging = true; chargeDamage = 0; chargeInterrupted = false; }
 
         public void ReviveAfterBattle()
         {
@@ -180,15 +230,13 @@ namespace CardCards.Battle
                 armorBonus += item.Definition.armor;
             }
             Attack = GetAttack(CurrentForm);
-            Defense = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialDefense * CurrentForm.defenseMultiplier));
-            Support = Mathf.Max(0, Mathf.FloorToInt(CurrentForm.initialSupport * CurrentForm.supportMultiplier));
+            Defense = GetDefense(CurrentForm);
+            Support = GetSupport(CurrentForm);
             // Equipment is added after form scaling so every form receives the same fixed bonus.
-            int formHealth = Mathf.Max(1, Mathf.FloorToInt(baseHealth * CurrentForm.healthMultiplier));
-            int formArmor = Mathf.Max(0, Mathf.FloorToInt(baseArmor * CurrentForm.armorMultiplier));
+            int formHealth = baseHealth;
             MaxHealth = Mathf.Max(1, formHealth + healthBonus);
-            MaxArmor = Mathf.Max(0, formArmor + armorBonus);
+            MaxArmor = Mathf.Max(0, CurrentArmor);
             CurrentHealth = Mathf.Min(CurrentHealth, MaxHealth);
-            CurrentArmor = Mathf.Min(CurrentArmor, MaxArmor);
         }
 
         internal int GetAttack(FormDefinition form)
@@ -200,17 +248,38 @@ namespace CardCards.Battle
             return Mathf.Max(1, formAttack + bonus);
         }
 
+        internal int GetDefense(FormDefinition form)
+        {
+            int value = Mathf.FloorToInt(form.initialDefense * form.defenseMultiplier);
+            foreach (EquipmentInstance item in GetEquippedItems()) value += item.Definition.armor;
+            return Mathf.Max(0, value);
+        }
+        internal int GetSupport(FormDefinition form)
+        {
+            int value = Mathf.FloorToInt(form.initialSupport * form.supportMultiplier);
+            foreach (EquipmentInstance item in GetEquippedItems()) value += item.Definition.support;
+            return Mathf.Max(0, value);
+        }
+        public SkillDefinition GetBlessing(BattleActionKind action) => (int)action < 3 && (int)action >= 0 ? blessings[(int)action] : null;
+        public void RestoreBlessings(SkillDefinition[] restored)
+        {
+            Array.Clear(blessings, 0, blessings.Length);
+            if (restored == null) return;
+            foreach (SkillDefinition blessing in restored)
+                if (blessing != null)
+                {
+                    if (!blessing.TryValidate(out string error)) throw new ArgumentException(error);
+                    int slot = (int)blessing.triggers[0].action;
+                    if (blessings[slot] != null) throw new ArgumentException("存档中同一操作存在多个祝福。");
+                    blessings[slot] = blessing;
+                }
+        }
+
         public bool CanEquipSkill(SkillDefinition skill, out string error)
         {
-            if (IsEnemy || !IsAlive) { error = "只能给存活的我方角色装配技能。"; return false; }
-            if (skill == null) { error = "技能不存在。"; return false; }
+            if (IsEnemy || !IsAlive) { error = "只能给存活的我方角色装配祝福。"; return false; }
+            if (skill == null) { error = "祝福不存在。"; return false; }
             if (!skill.TryValidate(out error)) return false;
-            if (!string.IsNullOrEmpty(skill.requiredProfession) &&
-                skill.requiredProfession != FrontTop.professionId && skill.requiredProfession != FrontBottom.professionId)
-            {
-                error = $"{Name} 的正面职业不符合 {skill.displayName} 的装配要求。";
-                return false;
-            }
             error = string.Empty;
             return true;
         }
@@ -218,7 +287,7 @@ namespace CardCards.Battle
         public bool TryEquipSkill(SkillDefinition skill, out string error)
         {
             if (!CanEquipSkill(skill, out error)) return false;
-            EquippedSkill = skill;
+            blessings[(int)skill.triggers[0].action] = skill;
             return true;
         }
 
@@ -230,16 +299,15 @@ namespace CardCards.Battle
             if (skill != null)
             {
                 if (!skill.TryValidate(out string error)) throw new ArgumentException(error);
-                if (!string.IsNullOrEmpty(skill.requiredProfession) &&
-                    skill.requiredProfession != FrontTop.professionId && skill.requiredProfession != FrontBottom.professionId)
-                    throw new ArgumentException("存档技能不符合正面职业要求。");
             }
             IsBack = isBack;
             IsRotated = isRotated;
-            EquippedSkill = skill;
+            Array.Clear(blessings, 0, blessings.Length);
+            if (skill != null) blessings[(int)skill.triggers[0].action] = skill;
             RecalculateStats();
             CurrentHealth = Mathf.Clamp(health, 0, MaxHealth);
-            CurrentArmor = Mathf.Clamp(armor, 0, MaxArmor);
+            CurrentArmor = Mathf.Max(0, armor);
+            MaxArmor = CurrentArmor;
             ResetTurn();
         }
 
@@ -253,6 +321,23 @@ namespace CardCards.Battle
         internal void AdvanceIntent()
         {
             if (!IsEnemy) return;
+            if (UsesPattern)
+            {
+                if (IsCharging && PatternKind != EnemyIntentKind.Charge) IsCharging = false;
+                if (phaseTwoPending)
+                {
+                    // An announced charge has already completed. Carry its interruption
+                    // window into phase two's heavy attack instead of charging twice.
+                    bool carryCharge = IsCharging && PatternKind == EnemyIntentKind.Charge;
+                    phaseTwo = true;
+                    phaseTwoPending = false;
+                    intentIndex = carryCharge ? 1 : 0;
+                }
+                else intentIndex++;
+                if (empowermentTurns > 0 && --empowermentTurns == 0) empowerment = 0;
+                Attack = NextIntentDamage;
+                return;
+            }
             if (usesPressureBehavior)
             {
                 RollEnemyIntent();
@@ -260,6 +345,70 @@ namespace CardCards.Battle
             }
             intentIndex = (intentIndex + 1) % intentDamage.Length;
             Attack = NextIntentDamage;
+        }
+
+        private EnemyIntentKind PatternKind
+        {
+            get
+            {
+                EnemyIntentKind[] sequence;
+                switch (Archetype)
+                {
+                    case EnemyArchetype.Striker:
+                        sequence = new[] { EnemyIntentKind.Attack, EnemyIntentKind.Attack, EnemyIntentKind.Recover }; break;
+                    case EnemyArchetype.Guardian:
+                        sequence = new[] { EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover }; break;
+                    case EnemyArchetype.Support:
+                        sequence = new[] { EnemyIntentKind.Attack, EnemyIntentKind.Empower, EnemyIntentKind.Recover }; break;
+                    case EnemyArchetype.BossCommander:
+                        sequence = phaseTwo
+                            ? new[] { EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Recover }
+                            : new[] { EnemyIntentKind.Protect, EnemyIntentKind.Empower, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                        break;
+                    default:
+                        sequence = phaseTwo
+                            ? new[] { EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Protect, EnemyIntentKind.Attack, EnemyIntentKind.Recover }
+                            : new[] { EnemyIntentKind.Attack, EnemyIntentKind.Charge, EnemyIntentKind.Attack, EnemyIntentKind.Recover };
+                        break;
+                }
+                EnemyIntentKind kind = sequence[intentIndex % sequence.Length];
+                if (kind == EnemyIntentKind.Attack && IsCharging && chargeInterrupted) return EnemyIntentKind.Recover;
+                return kind;
+            }
+        }
+
+        private int PatternAmount
+        {
+            get
+            {
+                switch (PatternKind)
+                {
+                    case EnemyIntentKind.Attack:
+                        bool heavy = IsCharging || Archetype == EnemyArchetype.Striker && intentIndex % 3 == 1;
+                        return (heavy ? enemyDefinition.heavyDamage : enemyDefinition.attackDamage) + empowerment;
+                    case EnemyIntentKind.Protect:
+                    case EnemyIntentKind.Defend: return enemyDefinition.shieldValue;
+                    case EnemyIntentKind.Empower: return enemyDefinition.supportBonus;
+                    case EnemyIntentKind.Charge: return enemyDefinition.heavyDamage + empowerment;
+                    default: return 0;
+                }
+            }
+        }
+
+        private string IntentDescription()
+        {
+            string phase = phaseTwo ? "阶段二 · " : phaseTwoPending ? "当前意图结算后进入阶段二 · " :
+                enemyDefinition != null && enemyDefinition.phasedBoss ? "生命≤50%后转阶段（当前意图先结算） · " : string.Empty;
+            switch (NextIntentKind)
+            {
+                case EnemyIntentKind.Attack:
+                    return phase + "攻击前排 " + NextIntentAmount + (IsCharging ? $" · 打断 {chargeDamage}/{BreakThreshold}" : "");
+                case EnemyIntentKind.Defend: return phase + $"自身护盾 +{NextIntentAmount}";
+                case EnemyIntentKind.Protect: return phase + $"保护最低血量同伴 · 护盾 +{NextIntentAmount}";
+                case EnemyIntentKind.Empower: return phase + $"强化最高攻击同伴 · 攻击 +{NextIntentAmount}（2次行动）";
+                case EnemyIntentKind.Charge: return phase + $"蓄力 · 下次重击 {NextIntentAmount} · 生命伤害 {BreakThreshold} 可打断";
+                default: return phase + (chargeInterrupted ? "已被打断 · 恢复" : "恢复 · 反击窗口");
+            }
         }
 
         private void RollEnemyIntent()
@@ -296,15 +445,15 @@ namespace CardCards.Battle
 
         private int GetStandbyDamage()
         {
-            if (IsBack) return 0;
             int total = SumDamage(CurrentForm.standby, Attack);
-            if (EquippedSkill != null)
-                foreach (SkillTriggerDefinition trigger in EquippedSkill.triggers)
+            SkillDefinition standby = GetBlessing(BattleActionKind.Standby);
+            if (standby != null)
+                foreach (SkillTriggerDefinition trigger in standby.triggers)
                 {
                     if (trigger.action != BattleActionKind.Standby) continue;
                     foreach (int index in trigger.effectIndices)
                     {
-                        SkillEffectDefinition effect = EquippedSkill.effects[index];
+                        SkillEffectDefinition effect = standby.effects[index];
                         if (effect.kind == EffectKind.Damage)
                             total += Mathf.Max(0, Mathf.FloorToInt(Attack * effect.scaling)) * (1 + effect.additionalRepeats);
                     }

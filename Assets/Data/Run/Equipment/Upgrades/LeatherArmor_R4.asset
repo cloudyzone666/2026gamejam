@@ -21,5 +21,6 @@ MonoBehaviour:
   height: 1
   canRotate: 0
   attack: 0
-  health: 11
-  armor: 6
+  health: 10
+  armor: 1
+  support: 0

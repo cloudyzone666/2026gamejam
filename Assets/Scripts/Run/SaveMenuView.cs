@@ -41,7 +41,11 @@ namespace CardCards.Run
         public void Initialize(RunController owner)
         {
             controller = owner;
-            foreach (Text label in GetComponentsInChildren<Text>(true)) label.font = BattleView.GetInterfaceFont();
+            foreach (Text label in GetComponentsInChildren<Text>(true))
+            {
+                label.font = BattleView.GetInterfaceFont();
+                label.text = label.text.Replace("技能", "祝福");
+            }
             if (!bound)
             {
                 continueRun.onClick.AddListener(HandleContinue);
@@ -89,7 +93,7 @@ namespace CardCards.Run
         {
             if (controller == null || controller.HasPendingSave) return;
             confirmationOpen = true;
-            confirmationText.text = "开始新冒险？\n\n已有冒险存档将被替换，无法再继续。\n装备、角色与路线进度都会重新开始。";
+            confirmationText.text = "开始新冒险？\n\n当前祝福规则的冒险将重新开始，不能继续原进度。\n装备、角色与路线进度都会重新开始。\n旧规则存档保留在独立目录，不会被覆盖。";
             Refresh();
         }
 

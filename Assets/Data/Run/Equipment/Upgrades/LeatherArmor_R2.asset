@@ -22,4 +22,5 @@ MonoBehaviour:
   canRotate: 0
   attack: 0
   health: 6
-  armor: 3
+  armor: 1
+  support: 0

@@ -56,6 +56,7 @@ namespace CardCards.EditorTools
         [MenuItem("Card Cards/Authoring/Apply 24 Battle Progression")]
         public static void ApplyProgression()
         {
+            Apply(); // Refresh the approved tables before reauthoring progression UI.
             RunChapterDefinition chapter = AssetDatabase.LoadAssetAtPath<RunChapterDefinition>(ChapterPath);
             if (chapter == null || chapter.partyTemplate == null || chapter.partyTemplate.allies.Length < 3)
                 throw new InvalidOperationException("Existing chapter and recruitment templates are required.");
@@ -70,14 +71,15 @@ namespace CardCards.EditorTools
             AssetDatabase.SaveAssets();
             Directory.CreateDirectory("Logs");
             File.WriteAllText("Logs/Progression-authoring.json", JsonUtility.ToJson(new ProgressionAuthoringReport(), true));
-            Debug.Log("24 battle progression saved: three maps, pressure encounters, one initial ally and recruitment UI.");
+            Debug.Log("24 battle progression saved: three maps, authored enemy patterns, one initial ally and recruitment UI.");
         }
 
         private static void ConfigureProgression(RunChapterDefinition chapter)
         {
-            chapter.chapterId = "forest_run_24_v2";
+            chapter.chapterId = "forest_blessings_v1";
             chapter.displayName = "林间远征";
-            chapter.usePressureEncounters = true;
+            chapter.usePressureEncounters = true; // Serialized compatibility name: now selects authored pattern encounters.
+            chapter.contentApproved = true;
             chapter.initialPartySize = 1;
             chapter.initialAllyId = "draft_ally_1";
             chapter.rewardTiers = new int[24];
@@ -88,7 +90,7 @@ namespace CardCards.EditorTools
         [Serializable] private sealed class ProgressionAuthoringReport
         {
             public bool success = true;
-            public string chapterId = "forest_run_24_v2";
+            public string chapterId = "forest_blessings_v1";
             public int battles = 24;
             public int stages = 3;
             public int initialPartySize = 1;
@@ -164,8 +166,50 @@ namespace CardCards.EditorTools
             Bind(view, "recruitHint", hint);
         }
 
-        [MenuItem("Card Cards/Authoring/Apply Draft Run")]
+        [MenuItem("Card Cards/Authoring/Apply Approved Blessing Content")]
         public static void Apply()
+        {
+            RunChapterDefinition chapter = AssetDatabase.LoadAssetAtPath<RunChapterDefinition>(ChapterPath);
+            BattleDefinition party = AssetDatabase.LoadAssetAtPath<BattleDefinition>(PartyPath);
+            if (chapter == null || party == null || party.allies.Length != 4)
+                throw new InvalidOperationException("Existing run chapter and four portrait templates are required.");
+            ConfigureProgression(chapter);
+            int[] health = { 40, 44, 36, 40 };
+            int[] attack = { 0, -2, 2, -2 };
+            int[] defense = { 0, 2, -2, 0 };
+            int[] support = { 0, 0, 0, 2 };
+            for (int i = 0; i < party.allies.Length; i++)
+            {
+                AllyDefinition ally = party.allies[i];
+                ally.baseHealth = health[i]; ally.baseArmor = 0; ally.attackRange = i + 2;
+                ally.initialAttack = 8 + attack[i]; ally.standbyBonusDamage = 0;
+                ally.attackMultiplier = ally.healthMultiplier = ally.armorMultiplier = 1f;
+                ally.frontTop = new FormDefinition { professionId = "melee" };
+                ally.frontBottom = FormDefinition.Guard(); ally.back = FormDefinition.Mirror();
+                foreach (FormDefinition form in new[] { ally.frontTop, ally.frontBottom, ally.back })
+                {
+                    form.initialAttack += attack[i]; form.initialDefense += defense[i]; form.initialSupport += support[i];
+                }
+                ally.startingEquipment = Array.Empty<EquipmentDefinition>();
+            }
+            party.backpackEquipment = Array.Empty<EquipmentDefinition>();
+            EditorUtility.SetDirty(party);
+            EnsureFolder("Assets/Data/Run/Blessings");
+            SkillDefinition[] blessings = BlessingCatalog.CreateAll();
+            for (int i = 0; i < blessings.Length; i++)
+            {
+                if (!blessings[i].TryValidate(out string error)) throw new InvalidDataException(error);
+                blessings[i] = Store(blessings[i], "Assets/Data/Run/Blessings/" + blessings[i].contentId + ".asset");
+            }
+            chapter.skills = blessings; chapter.contentApproved = true; chapter.partyTemplate = party;
+            EditorUtility.SetDirty(chapter);
+            EquipmentArtAuthoring.ApplyRarities();
+            AssetDatabase.SaveAssets();
+            Debug.Log("Approved blessing content rebuilt: 18 blessings, 30 fixed-stat equipment, four party templates. Encounters use RunEncounterGenerator: elites 48/140/240 HP, bosses 140/260/420 HP. Existing scene references retained.");
+        }
+
+        // Historical draft generator has no menu entry and cannot overwrite approved content accidentally.
+        private static void CreateLegacyDraft()
         {
             DraftDocument document = JsonUtility.FromJson<DraftDocument>(File.ReadAllText(SourcePath));
             if (document == null || document.schemaVersion != 1 || document.status != "draft-not-approved")
@@ -340,7 +384,7 @@ namespace CardCards.EditorTools
             Backing(header.rectTransform, new Color(.03f, .13f, .10f, .90f));
             Text message = TextAt("Message", root, "选择路线开始旅程", 744, 689, 790, 42, 14, Paper);
             Backing(message.rectTransform, new Color(.03f, .13f, .10f, .90f));
-            Button skill = ButtonAt("EquippedSkill", root, "技能槽 · 空", 105, 645, 170, 58, 14);
+            Button skill = ButtonAt("EquippedSkill", root, "祝福 · 三操作槽", 105, 645, 170, 58, 14);
 
             RectTransform map = FullPanel("MapPanel", root, Panel);
             Text mapTitle = TextAt("Title", map, "林间歧路 · 路线图", 640, 35, 900, 44, 28, Paper);
@@ -354,16 +398,16 @@ namespace CardCards.EditorTools
             RectTransform rewards = FullPanel("RewardPanel", root, Panel);
             TextAt("Title", rewards, "战斗胜利 · 选择奖励", 640, 38, 1100, 44, 28, Paper);
             TextAt("EquipmentTitle", rewards, "装备 · 三选一", 335, 94, 510, 34, 22, Paper);
-            TextAt("SkillTitle", rewards, "技能 · 三选一", 940, 94, 510, 34, 22, Paper);
+            TextAt("SkillTitle", rewards, "祝福 · 三选一", 940, 94, 510, 34, 22, Paper);
             var equipmentChoices = new Button[3];
             var skillChoices = new Button[3];
             for (int i = 0; i < 3; i++)
             {
                 equipmentChoices[i] = ButtonAt("Equipment_" + i, rewards, "装备", 335, 175 + i * 115, 520, 100, 16);
-                skillChoices[i] = ButtonAt("Skill_" + i, rewards, "技能", 940, 175 + i * 115, 520, 100, 16);
+                skillChoices[i] = ButtonAt("Skill_" + i, rewards, "祝福", 940, 175 + i * 115, 520, 100, 16);
             }
             Button skipEquipment = ButtonAt("SkipEquipment", rewards, "跳过装备", 335, 484, 210, 36, 17);
-            Button skipSkill = ButtonAt("SkipSkill", rewards, "跳过技能", 940, 484, 210, 36, 17);
+            Button skipSkill = ButtonAt("SkipSkill", rewards, "跳过祝福", 940, 484, 210, 36, 17);
             var recipients = new Button[4];
             for (int i = 0; i < 4; i++)
                 recipients[i] = ButtonAt("Recipient_" + i, rewards, "接收角色", 722 + i * 147, 555, 138, 62, 14);
@@ -378,7 +422,7 @@ namespace CardCards.EditorTools
             Button viewMap = ButtonAt("ViewMap", root, "查看地图", 105, 694, 170, 36, 16);
 
             RectTransform details = FullPanel("DetailsPanel", root, new Color(.025f, .105f, .09f, .97f));
-            Text detailsText = TextAt("Text", details, "技能详情", 640, 315, 1000, 490, 23, Paper);
+            Text detailsText = TextAt("Text", details, "祝福详情", 640, 315, 1000, 490, 23, Paper);
             detailsText.alignment = TextAnchor.UpperLeft;
             Button close = ButtonAt("Close", details, "返回", 640, 650, 230, 44, 19);
             details.gameObject.SetActive(false);

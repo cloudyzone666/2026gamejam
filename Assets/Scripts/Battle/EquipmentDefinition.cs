@@ -22,6 +22,7 @@ namespace CardCards.Battle
         public int attack;
         public int health;
         public int armor;
+        public int support;
 
         public string RarityName => EquipmentRarityStyle.Name(rarity);
         public Color RarityColor => EquipmentRarityStyle.Color(rarity);
@@ -32,7 +33,8 @@ namespace CardCards.Battle
                 var text = new StringBuilder();
                 AppendStat(text, "攻击力", attack);
                 AppendStat(text, "生命", health);
-                AppendStat(text, "护甲", armor);
+                AppendStat(text, "护盾力", armor);
+                AppendStat(text, "回血力", support);
                 return text.ToString();
             }
         }

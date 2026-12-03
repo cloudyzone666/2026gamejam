@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0cdb25394af94c7f9c42f6092789899b, type: 3}
+  m_Name: blessing_pursuit
+  m_EditorClassIdentifier: 
+  contentId: blessing_pursuit
+  displayName: "追击"
+  description: "对单体造成50%攻击力＋2伤害。"
+  requiredProfession: 
+  rarity: 0
+  triggers:
+  - action: 1
+    effectIndices: 00000000
+  effects:
+  - kind: 0
+    target: 3
+    targetCount: 1
+    scaling: 0.5
+    amount: 2
+    requiresVulnerable: 0
+    applyVulnerable: 0
+    executeBonus: 0
+    excludeSelf: 0
+    additionalRepeats: 0

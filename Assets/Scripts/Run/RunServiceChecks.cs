@@ -15,6 +15,7 @@ namespace CardCards.Run
         public static void RunAll()
         {
             CheckMaps();
+            CheckEncounterBalanceTargets();
             CheckPressureBehavior();
             CheckRewards();
             CheckSaves();
@@ -23,7 +24,6 @@ namespace CardCards.Run
 
         private static void CheckMaps()
         {
-            var preferenceCounts = new int[3];
             for (int width = 1; width <= 4; width++)
             {
                 for (int seed = -8; seed < 120; seed++)
@@ -36,16 +36,15 @@ namespace CardCards.Run
                     {
                         Require(node.isBoss == ((node.layer + 1) % 8 == 0), "Boss 不在第 8/16/24 层。");
                         if (node.isBoss) bosses++;
-                        int budget = PressureForBattle(node.layer + 1);
-                        Require(node.enemySpawns != null && node.enemySpawns.Count >= 1 && node.enemySpawns.Count <= Math.Min(4, budget), "敌人数超过压力约束。");
+                        int budget = RunEncounterGenerator.HealthBudgetForBattle(node.layer + 1);
+                        Require(node.enemySpawns != null && node.enemySpawns.Count >= 1 && node.enemySpawns.Count <= 4, "敌人数不在一至四范围内。");
                         int sum = 0;
                         foreach (RunEnemySpawnSnapshot spawn in node.enemySpawns)
                         {
-                            Require(spawn.pressure > 0 && spawn.behaviorIndex >= 0 && spawn.behaviorIndex <= 2, "敌人压力或偏好无效。");
-                            sum += spawn.pressure;
-                            preferenceCounts[spawn.behaviorIndex]++;
+                            Require(spawn.maxHealth > 0 && spawn.archetype >= 1 && spawn.archetype <= 7, "敌人生命或模板无效。");
+                            sum += spawn.maxHealth;
                         }
-                        Require(sum == budget && RunEncounterGenerator.PressureForBattle(node.layer + 1) == budget, "敌人压力总和与策划表不一致。");
+                        Require(sum == budget, "敌群总生命与策划表不一致。");
                     }
                     Require(bosses == 3, "24 战地图没有恰好三个 Boss 节点。");
                     RunMapNode current = null;
@@ -59,12 +58,9 @@ namespace CardCards.Run
                     Require(map.GetAvailableNodes(current.id).Count == 0, "24 战后仍有下一场。");
                 }
             }
-            int totalEnemies = preferenceCounts[0] + preferenceCounts[1] + preferenceCounts[2];
-            foreach (int count in preferenceCounts)
-                Require(Mathf.Abs(count / (float)totalEnemies - 1f / 3f) < 0.025f, "三种敌人偏好生成概率不均等。");
             RunMap invalidPressure = RunMapGenerator.Generate(12, 3, 24, 8);
-            invalidPressure.nodes[0].enemySpawns[0].pressure++;
-            Require(!invalidPressure.TryValidate(out _), "超出总压力的敌人存档未被拒绝。");
+            invalidPressure.nodes[0].enemySpawns[0].maxHealth++;
+            Require(!invalidPressure.TryValidate(out _), "超出生命预算的敌人存档未被拒绝。");
             RunMap broken = RunMapGenerator.Generate(12, 3, 24, 8);
             broken.nodes[0].nextIds[0] = broken.nodes[broken.nodes.Count - 1].id;
             Require(!broken.TryValidate(out _), "跳过战斗层的地图未被拒绝。");
@@ -74,40 +70,61 @@ namespace CardCards.Run
             for (int i = 0; i < 32; i++) Require(random.NextUInt() == restored.NextUInt(), "随机进度恢复后序列改变。");
         }
 
-        private static int PressureForBattle(int fight)
+        private static void CheckEncounterBalanceTargets()
         {
-            int[] expected = { 1, 1, 1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
-            return expected[fight - 1];
+            int[] expectedHealth = { 24,26,28,48,46,54,60,140,70,76,84,140,100,108,116,260,125,135,145,240,165,175,185,420 };
+            for (int i = 0; i < expectedHealth.Length; i++)
+                Require(RunEncounterGenerator.HealthBudgetForBattle(i + 1) == expectedHealth[i], "精英/Boss耐久修正或普通战预算发生偏移。");
+            RunMap map = RunMapGenerator.Generate(141, 3, 24, 8);
+            foreach (RunMapNode node in map.nodes)
+            {
+                int stage = node.layer / 8;
+                for (int i = 0; i < node.enemySpawns.Count; i++)
+                {
+                    RunEnemySpawnSnapshot spawn = node.enemySpawns[i];
+                    if (node.isBoss && i == 0)
+                        Require(spawn.attackDamage == 6 + stage * 2 && spawn.heavyDamage == 12 + stage * 4 &&
+                            spawn.shieldValue == 8 + stage * 4 && spawn.breakThreshold == new[] { 12, 20, 30 }[stage],
+                            "Boss主体威胁或可打断重击的成本与配置不符。");
+                    else
+                    {
+                        int attack = spawn.archetype == (int)EnemyArchetype.Support ? 2 + stage :
+                            (node.enemySpawns.Count == 1 ? 4 : 2) + stage * 2;
+                        Require(spawn.attackDamage == attack && spawn.heavyDamage == attack + 4 + stage * 2 &&
+                            spawn.shieldValue == 4 + stage * 2 && spawn.breakThreshold == 6 + stage * 4,
+                            "本轮修正不应提高普通敌人或Boss随从的基础威胁。");
+                    }
+                }
+            }
         }
 
         private static void CheckPressureBehavior()
         {
-            for (int preference = 0; preference < 3; preference++)
+            var map = RunMapGenerator.Generate(22, 3, 24, 8);
+            foreach (RunMapNode node in map.nodes)
             {
-                var definition = new EnemyDefinition
+                RunEncounterDefinition encounter = RunEncounterGenerator.CreateEncounter(node, null);
+                foreach (EnemyDefinition definition in encounter.enemies)
                 {
-                    name = "Pressure fixture", usePressureBehavior = true, pressure = 7,
-                    maxHealth = 126, maxArmor = 0, attackRange = 4, intentSeed = 440 + preference,
-                    behaviorPreference = (EnemyBehaviorPreference)preference
-                };
-                var enemy = new BattleUnitState(definition);
-                var identical = new BattleUnitState(definition);
-                Require(enemy.CurrentHealth == 126 && enemy.CurrentArmor == 0 && enemy.Attack == 21 && enemy.Defense == 21, "压力属性或开场护盾错误。");
-                enemy.GainArmor(10000);
-                enemy.GainArmor(10000);
-                Require(enemy.CurrentArmor == 20000, "压力敌人护盾被上限夹取。");
-                enemy.ClearTemporaryEnemyArmor();
-                Require(enemy.CurrentArmor == 0, "临时护盾未清除。");
-                int attacks = 0;
-                for (int i = 0; i < 12000; i++)
-                {
-                    Require(enemy.NextIntentKind == identical.NextIntentKind && enemy.NextIntentAmount == 21 &&
-                        enemy.NextIntentDescription == identical.NextIntentDescription, "敌人意图种子或展示数值不一致。");
-                    if (enemy.NextIntentKind == EnemyIntentKind.Attack) attacks++;
-                    enemy.AdvanceIntent(); identical.AdvanceIntent();
+                    Require(definition.TryValidate(out string error), "模板敌人无效：" + error);
+                    var enemy = new BattleUnitState(definition);
+                    var identical = new BattleUnitState(definition);
+                    Require(enemy.UsesPattern, "新版敌人仍在随机攻击防御。");
+                    enemy.GainArmor(10000); enemy.GainArmor(10000);
+                    Require(enemy.CurrentArmor == 20000, "临时护盾被旧上限截断。");
+                    enemy.ClearArmor();
+                    Require(enemy.CurrentArmor == 0, "临时护盾未清除。");
+                    bool hasAttack = false, hasOpening = false;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        Require(enemy.NextIntentKind == identical.NextIntentKind && enemy.NextIntentAmount == identical.NextIntentAmount &&
+                            enemy.NextIntentDescription == identical.NextIntentDescription, "敌人固定意图恢复不一致。");
+                        if (enemy.NextIntentKind == EnemyIntentKind.Attack) hasAttack = true;
+                        if (enemy.NextIntentKind == EnemyIntentKind.Recover) hasOpening = true;
+                        enemy.AdvanceIntent(); identical.AdvanceIntent();
+                    }
+                    Require(hasAttack && hasOpening, "敌人缺少进攻或反击窗口。");
                 }
-                float expected = preference == 0 ? 2f / 3f : preference == 1 ? 1f / 3f : 0.5f;
-                Require(Mathf.Abs(attacks / 12000f - expected) < 0.025f, "攻击防御概率偏离已确认权重。");
             }
         }
 
@@ -122,10 +139,10 @@ namespace CardCards.Run
             RunRewardState second = RunRewardService.Generate(new RunRandom(55), new[] { "eq1", "eq2", "eq3", "eq1" }, skills);
             Require(JsonUtility.ToJson(first) == JsonUtility.ToJson(second), "奖励生成不确定。");
             Require(first.equipmentOptions.Count == 3 && new HashSet<string>(first.equipmentOptions).Count == 3, "装备候选重复。");
-            Require(first.skillOptions.Count == 3 && new HashSet<string>(first.skillOptions).Count == 3, "技能候选重复。");
+            Require(first.skillOptions.Count == 3 && new HashSet<string>(first.skillOptions).Count == 3, "祝福候选重复。");
             Require(first.TryResolveEquipment(first.equipmentOptions[0], out _), "有效装备奖励无法选择。");
             Require(!first.TryResolveEquipment(first.equipmentOptions[1], out _), "同组奖励能重复兑现。");
-            Require(first.TryResolveSkill(null, out _) && first.IsComplete && string.IsNullOrEmpty(first.chosenSkillId), "独立跳过技能奖励失败。");
+            Require(first.TryResolveSkill(null, out _) && first.IsComplete && string.IsNullOrEmpty(first.chosenSkillId), "独立跳过祝福奖励失败。");
             RunRewardState small = RunRewardService.Generate(new RunRandom(10), new[] { "only" }, new[] { skills[0] });
             Require(small.equipmentOptions.Count == 1 && small.skillOptions.Count == 1, "小奖励池未返回现有候选。");
             var recruitment = new RunRewardState
@@ -136,22 +153,31 @@ namespace CardCards.Run
                 !recruitment.TryResolveRecruit("absent", out _), "必选招募可跳过或选择池外角色。");
             Require(recruitment.TryResolveRecruit("a", out _) && recruitment.IsRecruitmentComplete &&
                 !recruitment.TryResolveRecruit("b", out _), "招募无法选择或能重复兑现。");
-            // Deliberately unbalanced content counts: category probability must
-            // remain stable even when one profession has many more definitions.
-            var weightedPool = new List<RunSkillRewardEntry>(skills);
-            for (int i = 0; i < 19; i++) weightedPool.Add(new RunSkillRewardEntry("extra_" + i, 0));
-            var categories = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (RunSkillRewardEntry entry in weightedPool) categories.Add(entry.id, entry.category + 1);
-            var categoryCounts = new int[5];
+            var weightedPool = new List<RunSkillRewardEntry>();
+            var tiers = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int rarity = 0; rarity < 5; rarity++)
+                for (int i = 0; i < (rarity == 0 ? 20 : 3); i++)
+                {
+                    string id = rarity + "_" + i;
+                    weightedPool.Add(new RunSkillRewardEntry(id, -1) { rarity = rarity });
+                    tiers.Add(id, rarity);
+                }
+            int[] counts = new int[5];
             var random = new RunRandom(90);
-            for (int i = 0; i < 4500; i++)
-            {
-                RunRewardState sample = RunRewardService.Generate(random, null, weightedPool, 1);
-                categoryCounts[categories[sample.skillOptions[0]]]++;
-            }
-            Require(categoryCounts[0] > 350 && categoryCounts[0] < 650, "通用类别权重明显偏离 0.5。");
-            for (int i = 1; i < categoryCounts.Length; i++)
-                Require(categoryCounts[i] > 800 && categoryCounts[i] < 1200, "职业类别概率受定义数量影响或偏离权重 1。");
+            for (int i = 0; i < 6000; i++)
+                counts[tiers[RunRewardService.Generate(random, null, weightedPool, 1).skillOptions[0]]]++;
+            Require(counts[0] > 3400 && counts[0] < 3800 && counts[1] > 1600 && counts[1] < 2000 &&
+                counts[2] > 400 && counts[2] < 800 && counts[3] == 0 && counts[4] == 0,
+                "阶段稀有度权重不符或受候选数量影响。");
+            RunRewardState elite = RunRewardService.Generate(new RunRandom(3), null, weightedPool, 3, 0, 2);
+            Require(tiers[elite.skillOptions[0]] >= 2 && new HashSet<string>(elite.skillOptions).Count == 3,
+                "精英保底或无重复失败。");
+            RunRewardState boss = RunRewardService.Generate(new RunRandom(4), null, weightedPool, 3, 0, 3);
+            Require(tiers[boss.skillOptions[0]] == 3, "早期Boss史诗保底失败或越阶段产出传说。");
+            weightedPool[0].fillsEmptySlot = true;
+            RunRewardState empty = RunRewardService.Generate(new RunRandom(8), null, weightedPool, 1);
+            Require(empty.skillOptions[0] == weightedPool[0].id, "空操作槽未优先提供。");
+            Require(recruitment.ChoosingRecruitBlessing && !recruitment.IsComplete, "新角色未选择祝福即可结束奖励。");
         }
 
         private static void CheckSaves()
@@ -162,10 +188,12 @@ namespace CardCards.Run
             {
                 Require(!save.TryLoad(out _, out string emptyError) && string.IsNullOrEmpty(emptyError), "无存档被当作损坏存档。");
                 RunProgress progress = SampleProgress();
+                progress.party.allies[0].blessingIds = new[] { "standby", "rotate", "flip" };
                 Require(save.Save(progress, out string error), "首次保存失败：" + error);
                 progress.party.allies[0].health = 27;
                 Require(save.Save(progress, out error), "更新保存失败：" + error);
                 Require(save.TryLoad(out RunProgress loaded, out error) && loaded.party.allies[0].health == 27, "保存后未恢复最新生命。");
+                Require(loaded.party.allies[0].blessingIds.Length == 3 && loaded.party.allies[0].blessingIds[0] == "standby" && loaded.party.allies[0].blessingIds[1] == "rotate" && loaded.party.allies[0].blessingIds[2] == "flip", "三操作祝福存取丢失。");
                 Require(loaded.battleCheckpoint == null && loaded.rewards == null, "可空快照或奖励被 JsonUtility 还原成空对象。");
                 Require(loaded.party.allies[0].equipment.Count == 1 && loaded.party.allies[0].equipment[0].instanceId == "equipped_instance" &&
                     loaded.party.allies[0].equipment[0].definitionId == "equipped_definition" &&
@@ -383,17 +411,9 @@ namespace CardCards.Run
                 old.party.allies[0].health = 23;
                 WriteFixture(legacy.BackupPath, JsonUtility.ToJson(new Version2Payload(old)));
                 string version2Backup = File.ReadAllText(legacy.BackupPath);
-                Require(legacy.TryLoad(out loaded, out error) && loaded.formatVersion == 3 &&
-                    loaded.TryValidate(out _) && loaded.playedSeconds == 0 && !string.IsNullOrEmpty(error),
-                    "真实缺少元数据的 v2 档未内存迁移：" + error);
-                string migratedId = loaded.runId;
-                Require(File.ReadAllText(legacy.MainPath) == version2Main && !File.Exists(legacy.LegacyV2Path),
-                    "只读迁移提前改写了 v2 原档。");
-                Require(legacy.Save(loaded, out error) && File.ReadAllText(legacy.LegacyV2Path) == version2Main &&
-                    File.ReadAllText(legacy.LegacyV2Path + ".bak") == version2Backup,
-                    "v3 首次保存未保留 v2 主档及备份字节：" + error);
-                Require(legacy.TryLoad(out loaded, out error) && loaded.runId == migratedId,
-                    "迁移落盘后的一局标识改变。");
+                Require(!legacy.TryLoad(out loaded, out error) && error.Contains("不兼容"), "旧规则存档被新版继续。");
+                Require(File.ReadAllText(legacy.MainPath) == version2Main && File.ReadAllText(legacy.BackupPath) == version2Backup,
+                    "拒绝旧版本时改写了原档。");
 
                 RunProgress dying = BattleProgress();
                 Require(terminal.Save(dying, out error), "终局测试战前档失败：" + error);

@@ -9,7 +9,7 @@ namespace CardCards.Battle
         public AllyDefinition[] allies =
         {
             new AllyDefinition(),
-            new AllyDefinition { name = "无名剑客·影", baseHealth = 44, baseArmor = 4 }
+            new AllyDefinition { name = "无名剑客·影", baseHealth = 44 }
         };
         public EnemyDefinition[] enemies = { new EnemyDefinition(), new EnemyDefinition() };
         public EquipmentDefinition[] backpackEquipment = Array.Empty<EquipmentDefinition>();
@@ -121,26 +121,25 @@ namespace CardCards.Battle
         public string name = "剑士";
         public string professionId;
         [Min(0)] public int initialAttack = 8;
-        [Min(0)] public int initialDefense;
-        [Min(0)] public int initialSupport;
+        [Min(0)] public int initialDefense = 4;
+        [Min(0)] public int initialSupport = 4;
         [Min(0.01f)] public float attackMultiplier = 1f;
         [Min(0.01f)] public float defenseMultiplier = 1f;
         [Min(0.01f)] public float supportMultiplier = 1f;
         [Min(0.01f)] public float healthMultiplier = 1f;
         [Min(0.01f)] public float armorMultiplier = 1f;
-        public EffectDefinition[] standby = { EffectDefinition.Damage(-2) };
+        public EffectDefinition[] standby = { new EffectDefinition { scaling = .5f } };
         public EffectDefinition[] rotation = { EffectDefinition.Damage(0) };
-        public EffectDefinition[] flip = { EffectDefinition.Damage(-3) };
+        public EffectDefinition[] flip = { new EffectDefinition { scaling = .5f } };
 
         public static FormDefinition Guard()
         {
             return new FormDefinition
             {
-                name = "守卫", initialAttack = 4, attackMultiplier = 0.9f,
-                healthMultiplier = 1.2f, armorMultiplier = 1.5f,
-                standby = new[] { EffectDefinition.Damage(1) },
-                rotation = new[] { EffectDefinition.Damage(3) },
-                flip = new[] { EffectDefinition.Damage(0) }
+                name = "守卫", professionId = "shield", initialAttack = 4, initialDefense = 8, initialSupport = 4,
+                standby = new[] { new EffectDefinition { kind = EffectKind.GainArmor, target = EffectTarget.Self, scaling = .5f } },
+                rotation = new[] { new EffectDefinition { kind = EffectKind.GainArmor, target = EffectTarget.Self } },
+                flip = new[] { new EffectDefinition { kind = EffectKind.GainArmor, target = EffectTarget.Self, scaling = .5f } }
             };
         }
 
@@ -148,10 +147,9 @@ namespace CardCards.Battle
         {
             return new FormDefinition
             {
-                name = "镜影", initialAttack = 6, attackMultiplier = 1.1f,
-                healthMultiplier = 0.9f, armorMultiplier = 1f,
-                standby = Array.Empty<EffectDefinition>(), rotation = Array.Empty<EffectDefinition>(),
-                flip = new[] { EffectDefinition.Damage(1) }
+                name = "镜影", professionId = "ranged", initialAttack = 6, initialDefense = 4, initialSupport = 6,
+                standby = new[] { new EffectDefinition { scaling = .5f } }, rotation = Array.Empty<EffectDefinition>(),
+                flip = new[] { new EffectDefinition() }
             };
         }
     }
@@ -163,10 +161,10 @@ namespace CardCards.Battle
         public string name = "无名剑客";
         public Sprite portrait;
         [Min(1)] public int baseHealth = 40;
-        [Min(0)] public int baseArmor = 6;
+        [Min(0)] public int baseArmor;
         [Min(1)] public int attackRange = 2;
-        [Min(0)] public int initialAttack = 10;
-        [Min(0)] public int standbyBonusDamage = 6;
+        [Min(0)] public int initialAttack = 8;
+        [Min(0)] public int standbyBonusDamage;
         [Min(0.01f)] public float attackMultiplier = 1f;
         [Min(0.01f)] public float healthMultiplier = 1f;
         [Min(0.01f)] public float armorMultiplier = 1f;
@@ -202,6 +200,14 @@ namespace CardCards.Battle
         public EnemyBehaviorPreference behaviorPreference = EnemyBehaviorPreference.Balanced;
         public int intentSeed = 1;
 
+        public EnemyArchetype archetype;
+        [Min(0)] public int attackDamage = 4;
+        [Min(0)] public int heavyDamage = 8;
+        [Min(0)] public int shieldValue = 4;
+        [Min(0)] public int supportBonus = 2;
+        [Min(1)] public int breakThreshold = 8;
+        public bool phasedBoss;
+
         public bool TryValidate(out string error)
         {
             if (string.IsNullOrWhiteSpace(name) || maxHealth < 1 || maxArmor < 0 || attackRange < 1)
@@ -209,6 +215,9 @@ namespace CardCards.Battle
                 error = "敌方角色的姓名、生命、护盾或射程无效。";
                 return false;
             }
+            if (!Enum.IsDefined(typeof(EnemyArchetype), archetype) || attackDamage < 0 || heavyDamage < 0 ||
+                shieldValue < 0 || supportBonus < 0 || breakThreshold < 1)
+            { error = "敌方行为模板或效果数值无效。"; return false; }
             if (usePressureBehavior)
             {
                 if (pressure < 1 || pressure > int.MaxValue / 3 ||
@@ -238,7 +247,8 @@ namespace CardCards.Battle
     }
 
     public enum EnemyBehaviorPreference { Attack, Defense, Balanced }
-    public enum EnemyIntentKind { Attack, Defend }
+    public enum EnemyArchetype { Legacy, Striker, Charger, Guardian, Support, BossRhythm, BossCommander, BossFinal }
+    public enum EnemyIntentKind { Attack, Defend, Charge, Recover, Protect, Empower }
 
     public enum EquipmentSlotKind { Handheld, Worn, Accessory }
 

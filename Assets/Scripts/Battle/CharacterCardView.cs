@@ -359,10 +359,10 @@ namespace CardCards.Battle
             if (sourceGroup != null) sourceGroup.alpha = defeatDissolveActive ? 1f - defeatDissolveProgress : 1f;
         }
 
-        /// <summary>Ordinary enemy deaths fade independently while the remaining units keep fighting.</summary>
+        /// <summary>Allies rise; enemies retain their original drifting fade.</summary>
         public void BeginDefeatDissolve(System.Func<bool> isPaused)
         {
-            if (unit == null || !unit.IsEnemy || unit.IsAlive || !isActiveAndEnabled || IsDefeatDissolving) return;
+            if (unit == null || unit.IsAlive || !isActiveAndEnabled || IsDefeatDissolving) return;
             CancelDrag();
             SetDefeatDissolve(0f);
             if (view != null && view.InfoPanel != null)
@@ -405,13 +405,15 @@ namespace CardCards.Battle
                 beforeDissolveRaycasts = sourceGroup.blocksRaycasts;
                 beforeDissolveInteractable = sourceGroup.interactable;
                 StopHitFeedback();
+                if (rotationRoutine != null) StopCoroutine(rotationRoutine);
+                rotationRoutine = null;
             }
             defeatDissolveProgress = Mathf.Clamp01(progress);
             sourceGroup.alpha = beforeDissolveAlpha * (1f - defeatDissolveProgress);
             sourceGroup.blocksRaycasts = false;
             sourceGroup.interactable = false;
             ((RectTransform)transform).anchoredPosition = beforeDissolvePosition
-                + new Vector2(22f * defeatDissolveProgress, 12f * defeatDissolveProgress);
+                + (unit != null && unit.IsEnemy ? new Vector2(22f, 12f) : Vector2.up * 64f) * defeatDissolveProgress;
             CardPresentation presentation = GetComponent<CardPresentation>();
             if (presentation != null) presentation.SetInteractionEnabled(false);
         }

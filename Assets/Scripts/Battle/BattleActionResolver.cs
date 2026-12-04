@@ -92,7 +92,7 @@ namespace CardCards.Battle
                     }
                 }
             }
-            AssignTargets(plan);
+            AssignTargets(plan, actor.HealingChargesRemaining > 0);
             return plan;
         }
 
@@ -122,11 +122,14 @@ namespace CardCards.Battle
         private static bool IsSingle(EffectTarget target) =>
             target == EffectTarget.AllySingle || target == EffectTarget.EnemySingle;
 
-        private static void AssignTargets(BattleActionPlan plan)
+        private static void AssignTargets(BattleActionPlan plan, bool canHeal)
         {
             BattleEffectStep previous = null;
             foreach (BattleEffectStep step in plan.Steps)
             {
+                // Keep exhausted healing in previews, but it cannot request a target or
+                // split two otherwise consecutive selections during actual resolution.
+                if (step.Kind == EffectKind.Heal && !canHeal) continue;
                 if (IsSingle(step.Target))
                 {
                     // A self effect between two enemy effects does not request another enemy click.

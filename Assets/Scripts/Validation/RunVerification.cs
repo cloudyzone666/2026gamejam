@@ -216,7 +216,7 @@ namespace CardCards.Validation
                 while (run.Progress.completedNodeIds.Count < 24)
                 {
                     int fight = run.Progress.completedNodeIds.Count + 1;
-                    int expectedParty = fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 16 ? 3 : 4;
+                    int expectedParty = (fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 16 ? 3 : 4) - (casualtyChecked ? 1 : 0);
                     Require(battle.Allies.Count == expectedParty, "Party changed outside a recruitment milestone.");
                     string crossing = JsonUtility.ToJson(run.CaptureParty());
                     EnterNext(run);
@@ -225,32 +225,36 @@ namespace CardCards.Validation
                     VerifyEncounter(run);
                     int expectedTier = fight <= 4 ? 1 : fight <= 8 ? 2 : fight <= 12 ? 3 : fight <= 16 ? 4 : 5;
                     Require(run.Chapter.rewardTiers[fight - 1] == expectedTier, "Reward tier does not follow the approved progression.");
-                    string casualtyExpected = null;
+                    BattlePresentationChecks.StartRuleFixture(battle);
+                    string casualtyId = null;
                     if (fight == 5)
                     {
                         BattleUnitState casualty = battle.Allies[battle.Allies.Count - 1];
-                        casualty.RestorePersistentState(casualty.CurrentHealth, casualty.CurrentArmor, true, true, casualty.EquippedSkill);
+                        casualtyId = casualty.InstanceId;
                         casualty.ApplyDamage(casualty.CurrentHealth + casualty.CurrentArmor);
                         casualty.Heal(99);
                         Require(!casualty.IsAlive, "Ordinary healing revived a combat casualty.");
-                        RunPartySnapshot expected = run.CaptureParty();
-                        expected.allies[expected.allies.Count - 1].health = 1;
-                        casualtyExpected = JsonUtility.ToJson(expected);
-                    }
-                    BattlePresentationChecks.StartRuleFixture(battle);
-                    if (casualtyExpected != null)
-                    {
-                        string deadCheckpoint = JsonUtility.ToJson(run.Progress.battleCheckpoint);
-                        Require(run.Resume() && JsonUtility.ToJson(run.CaptureParty()) == deadCheckpoint &&
-                            !battle.Allies[battle.Allies.Count - 1].IsAlive, "Battle checkpoint revived or removed a casualty.");
+                        Require(run.CaptureParty().allies.Count == expectedParty - 1,
+                            "Live run snapshot retained the fallen member and their belongings.");
+                        string checkpointBeforeFight = JsonUtility.ToJson(run.Progress.battleCheckpoint);
+                        Require(run.Resume() && JsonUtility.ToJson(run.CaptureParty()) == checkpointBeforeFight &&
+                            battle.Allies[battle.Allies.Count - 1].IsAlive,
+                            "Interrupted battle did not restore the existing pre-combat checkpoint contract.");
                         BattlePresentationChecks.StartRuleFixture(battle);
+                        casualty = battle.Allies[battle.Allies.Count - 1];
+                        casualty.ApplyDamage(casualty.CurrentHealth + casualty.CurrentArmor);
+                        expectedParty--;
                     }
                     WinBattle(battle);
-                    Require(run.Progress.stage == RunStage.Rewards && battle.Allies.Count == expectedParty, "Victory changed party membership.");
+                    Require(run.Progress.stage == RunStage.Rewards && battle.Allies.Count == expectedParty, "Victory did not retain exactly the surviving party.");
                     VerifyEquipmentRewardTier(run, fight);
-                    if (casualtyExpected != null)
+                    if (casualtyId != null)
                     {
-                        Require(JsonUtility.ToJson(run.CaptureParty()) == casualtyExpected, "Victory did not restore exactly one HP while preserving the casualty identity/form/equipment/skill.");
+                        foreach (BattleUnitState ally in battle.Allies)
+                            Require(ally.IsAlive && ally.InstanceId != casualtyId, "Victory revived or retained a fallen member.");
+                        string survivingParty = JsonUtility.ToJson(run.CaptureParty());
+                        Require(run.Resume() && JsonUtility.ToJson(run.CaptureParty()) == survivingParty && battle.Allies.Count == expectedParty,
+                            "Reward resume restored the fallen member or changed surviving belongings.");
                         casualtyChecked = true;
                     }
                     bool recruit = fight == 4 || fight == 8 || fight == 16;
@@ -315,15 +319,15 @@ namespace CardCards.Validation
                     if (fight == 8 || fight == 16) yield return Capture(report, reportPath, "PressureRun-map-after-" + fight);
                     yield return null;
                 }
-                Require(casualtyChecked && duplicateRecruited && battle.Allies.Count == 4, "Casualty or duplicate-template recruitment coverage was not reached.");
+                Require(casualtyChecked && duplicateRecruited && battle.Allies.Count == 3, "Permanent casualty or later recruitment coverage was not reached.");
                 Require(run.Resume() && run.Progress.stage == RunStage.Won && run.Progress.completedNodeIds.Count == 24 && battle.Phase == BattlePhase.Victory,
                     "Completed 24-fight run did not restore its settlement.");
                 BattlePresentationChecks.StartRuleFixture(battle);
                 Require(battle.Phase == BattlePhase.Victory, "Final settlement allowed restarting the battle.");
                 yield return Capture(report, reportPath, "PressureRun-05-won");
-                report.checks.Add("All 24 real controller victories; 8/16 transition and 24-only win; exact pressure stats and reward tiers; mandatory 4/8/16 recruit UI, 1→2→3→4 membership, duplicate templates with distinct instances, candidate/claim persistence and PartyChanged reentry rejection");
+                report.checks.Add("All 24 real controller victories; 8/16 transition and 24-only win; exact pressure stats and reward tiers; mandatory 4/8/16 recruit UI, permanent loss after fight 5 and later recruit growth to three survivors, duplicate templates with distinct instances, candidate/claim persistence and PartyChanged reentry rejection");
                 report.checks.Add("All 24 actual equipment reward groups contain three distinct IDs of the fight's exact rarity tier: 1–4 common, 5–8 uncommon, 9–12 rare, 13–16 epic, 17–24 legendary");
-                report.checks.Add("Combat casualty cannot heal or act, stays dead in interrupted checkpoint, returns at exactly one HP on victory with identity/form/equipment/skill unchanged; encounter boundaries preserve the whole party");
+                report.checks.Add("Combat casualty cannot heal or act; interrupted battles retain the pre-combat checkpoint contract; settled victory removes the fallen member and attached belongings permanently, reward resume retains only survivors and later recruitment remains available");
 
                 yield return VerifyBattleActionUi(run, report);
                 run.StartNewRun(109);

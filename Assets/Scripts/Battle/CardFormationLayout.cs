@@ -50,7 +50,7 @@ namespace CardCards.Battle
             ApplyLayout();
         }
 
-        /// <param name="cardsInBattleOrder">Living cards in battle order: front to back.</param>
+        /// <param name="cardsInBattleOrder">Living and still-dissolving cards in battle order: front to back.</param>
         public void SetCards(IReadOnlyList<CharacterCardView> cardsInBattleOrder)
         {
             cards.Clear();
@@ -58,7 +58,7 @@ namespace CardCards.Battle
             {
                 int index = IsEnemy ? i : cardsInBattleOrder.Count - 1 - i;
                 CharacterCardView card = cardsInBattleOrder[index];
-                if (card == null || !card.gameObject.activeSelf || (card.Unit != null && !card.Unit.IsAlive)) continue;
+                if (!RetainsVisualSlot(card)) continue;
                 card.SetFormation(this);
                 cards.Add(card);
                 if (!motions.ContainsKey(card))
@@ -71,9 +71,30 @@ namespace CardCards.Battle
             obsolete.Clear();
             foreach (var pair in motions) if (!cards.Contains(pair.Key)) obsolete.Add(pair.Key);
             foreach (CharacterCardView card in obsolete) motions.Remove(card);
-            if (!cards.Contains(HoveredCard)) HoveredCard = null;
-            if (!cards.Contains(PinnedCard)) PinnedCard = null;
+            if (!cards.Contains(HoveredCard) || (HoveredCard.Unit != null && !HoveredCard.Unit.IsAlive)) HoveredCard = null;
+            if (!cards.Contains(PinnedCard) || (PinnedCard.Unit != null && !PinnedCard.Unit.IsAlive)) PinnedCard = null;
             ApplyLayout();
+        }
+
+        private static bool RetainsVisualSlot(CharacterCardView card)
+        {
+            return card != null && card.gameObject.activeSelf
+                && (card.Unit == null || card.Unit.IsAlive || card.IsDefeatDissolving);
+        }
+
+        private void RemoveCompletedCards()
+        {
+            // A dissolve can finish without another battle-state refresh. Keep its slot
+            // until the card hides itself, then let the remaining cards close the gap.
+            for (int i = cards.Count - 1; i >= 0; i--)
+            {
+                CharacterCardView card = cards[i];
+                if (RetainsVisualSlot(card)) continue;
+                if (ReferenceEquals(HoveredCard, card)) HoveredCard = null;
+                if (ReferenceEquals(PinnedCard, card)) PinnedCard = null;
+                if (!ReferenceEquals(card, null)) motions.Remove(card);
+                cards.RemoveAt(i);
+            }
         }
 
         public void SetHovered(CharacterCardView card, bool hovered)
@@ -160,7 +181,7 @@ namespace CardCards.Battle
             return RectTransformUtility.WorldToScreenPoint(null, transform.TransformPoint(slot));
         }
 
-        private void LateUpdate() { UpdatePointerHover(); ApplyLayout(); }
+        private void LateUpdate() { RemoveCompletedCards(); UpdatePointerHover(); ApplyLayout(); }
 
         private void ApplyLayout()
         {
@@ -182,7 +203,9 @@ namespace CardCards.Battle
             for (int i = 0; i < cards.Count; i++)
             {
                 CharacterCardView card = cards[i];
-                if (card == null) continue;
+                // The dying card owns its transform while its original slot still
+                // contributes to every surviving card's position and scale.
+                if (card == null || card.IsDefeatDissolving) continue;
                 Motion motion = motions[card];
                 RectTransform rect = (RectTransform)card.transform;
                 rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);

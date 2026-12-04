@@ -109,7 +109,10 @@ namespace CardCards.Run
 
         private void OnResultPresentationComplete()
         {
-            if (initialized && !IsAtTitle) view.Refresh();
+            if (!initialized || IsAtTitle) return;
+            // Keep defeated battle objects until their individual dissolve has finished.
+            battle.RemoveFallenAlliesAfterBattle();
+            view.Refresh();
         }
 
         public void StartNewRun(int? chosenSeed = null)
@@ -197,7 +200,7 @@ namespace CardCards.Run
             changingState = true;
             try
             {
-                RestoreParty(loaded.party, loaded.map.GetNode(loaded.currentNodeId));
+                RestoreParty(loaded.party, loaded.map.GetNode(loaded.currentNodeId), loaded.stage == RunStage.Lost);
                 battle.ConfigureWheelContext(loaded.seed, loaded.currentNodeId);
                 Progress = loaded;
                 IsAtTitle = false;
@@ -273,7 +276,7 @@ namespace CardCards.Run
                 int battleNumber = CurrentNode.layer + 1;
                 foreach (BattleUnitState ally in battle.Allies)
                 {
-                    ally.ReviveAfterBattle();
+                    if (!ally.IsAlive) continue;
                     ally.ClearArmor();
                     if (battleNumber == 8 || battleNumber == 16)
                         ally.Heal(Mathf.Max(0, ally.MaxHealth / 2 - ally.CurrentHealth));
@@ -291,7 +294,7 @@ namespace CardCards.Run
                     {
                         bool empty = false;
                         foreach (BattleUnitState ally in battle.Allies)
-                            if (ally.GetBlessing(definition.triggers[0].action) == null) empty = true;
+                            if (ally.IsAlive && ally.GetBlessing(definition.triggers[0].action) == null) empty = true;
                         skills.Add(new RunSkillRewardEntry(definition.contentId, -1) { rarity = (int)definition.rarity, fillsEmptySlot = empty });
                     }
                 var random = new RunRandom(Progress.randomState);
@@ -319,11 +322,13 @@ namespace CardCards.Run
                 Progress.stage = RunStage.Rewards;
                 battle.SetExternalEquipmentPermission(true);
                 LastMessage = Progress.rewards.IsRecruitmentComplete
-                    ? "战斗胜利。倒下队友以 1 点生命回归；两组奖励分别领取一项，或分别跳过。"
-                    : "战斗胜利。倒下队友已回归，请先选择一名角色加入队伍。";
+                    ? "战斗胜利。阵亡角色及其装备、祝福已失去；两组奖励分别领取一项，或分别跳过。"
+                    : "战斗胜利。阵亡角色及其装备、祝福已失去，请先选择一名角色加入队伍。";
                 view.ResetSelection();
                 Save();
             }
+            if (battleView == null || !battleView.IsResultPresentationPlaying)
+                battle.RemoveFallenAlliesAfterBattle();
             view.Refresh();
         }
 
@@ -460,16 +465,18 @@ namespace CardCards.Run
             return CaptureParty(battle.Allies, battle.Backpack);
         }
 
-        private static RunPartySnapshot CaptureParty(IReadOnlyList<BattleUnitState> allies, InventoryGridState backpack)
+        internal static RunPartySnapshot CaptureParty(IReadOnlyList<BattleUnitState> allies, InventoryGridState backpack)
         {
             var snapshot = new RunPartySnapshot();
             for (int i = 0; i < allies.Count; i++)
             {
                 BattleUnitState unit = allies[i];
+                // Equipment and blessings belong to this instance; neither is moved to the shared backpack.
+                if (!unit.IsAlive) continue;
                 var ally = new RunAllySnapshot
                 {
                     definitionId = unit.SourceDefinition.contentId, instanceId = unit.InstanceId,
-                    formationIndex = i, health = unit.CurrentHealth, armor = unit.CurrentArmor,
+                    formationIndex = snapshot.allies.Count, health = unit.CurrentHealth, armor = unit.CurrentArmor,
                     isBack = unit.IsBack, frontReversed = unit.IsRotated,
                     blessingIds = new[] {
                         unit.Blessings[0] == null ? string.Empty : unit.Blessings[0].contentId,
@@ -494,10 +501,10 @@ namespace CardCards.Run
             return snapshot;
         }
 
-        private void RestoreParty(RunPartySnapshot snapshot, RunMapNode node)
+        private void RestoreParty(RunPartySnapshot snapshot, RunMapNode node, bool allowEmptyParty = false)
         {
             BuildRestoredParty(snapshot, node, out var units, out var backpack, out var enemies);
-            if (!battle.RestoreParty(units, backpack, enemies)) throw new InvalidOperationException("无法恢复战斗队伍。");
+            if (!battle.RestoreParty(units, backpack, enemies, allowEmptyParty)) throw new InvalidOperationException("无法恢复战斗队伍。");
         }
 
         private void BuildRestoredParty(RunPartySnapshot snapshot, RunMapNode node,

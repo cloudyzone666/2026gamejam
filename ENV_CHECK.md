@@ -1,6 +1,71 @@
 # Card_Cards：交付及验证记录
 
-## 当前迭代：2026-12-04 第二轮界面与换装（Windows自动回归及正式构建完成）
+## 当前迭代：2026-12-04 治疗耗尽后的目标选择（Windows回归及正式构建完成）
+
+依据：用户反馈旋转的治疗次数耗尽后仍需点击队友，要求同时排查其他操作。以下为本次实际执行，时间为北京时间（UTC+8），未提交或推送。
+
+实现：静置、旋转、正面翻到背面及背面翻回正面统一在 `BattleActionResolver.AssignTargets` 跳过耗尽治疗的目标分配，结算继续沿用既有治疗次数限制。效果保留在只读计划中，用于悬停显示“回复生命0（治疗次数耗尽）”；职业治疗也使用同一提示。伤害、护盾等有效效果保留，必要的队友加盾选择仍存在；两段敌方效果之间只有耗尽治疗时，共用一次敌人选择。全满血不消耗治疗次数的既有行为保留。
+
+接线：只修改共同目标规划、预览及验证脚本，沿用 `SampleScene`、既有BattleController／BattleView和Prefab，无新增Inspector绑定、组件、依赖、场景或项目配置修改。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与测试包 | **18:39:14成功，0错误／0警告**，Unity2022.3.62f3c1，独立Development包 | `Logs/HealingTargets-DevelopmentBuild01.json`、同名 `.log` |
+| 实际Windows自动回归 | **18:41:09通过58组，运行错误0**；Direct3D11、1280×720，29张截图；本轮未执行Editor Play Mode | `Logs/HealingTargets-Player01.json`、同名 `.log`、同名 `-Screenshots/` |
+| 目标流程专项 | 15个生产控制器夹具覆盖三操作及双向翻面，有次数选敌再选己、耗尽只选敌；预览原因、取消无副作用、AP／姿态／操作次数、纯治疗零目标、职业治疗、有效加盾保留、敌→治疗→敌分组均通过 | 最终Player中5项新增目标规则检查 |
+| 真实Canvas点击 | 使用真实“回春”祝福及旋转职业伤害；有次数时点敌后仍等待队友且资源尚未提交，点队友后才治疗；零次数时点敌即结算伤害与自身护盾，无回血或额外队友选择。已查看实际耗尽悬停截图 | 最终Player的 `Exhausted healing real UI`；`HealingUi-01-exhausted-rotation-preview` 截图 |
+| 原规则回归 | 216场固定配装、432场轮盘对照、六次完整24战冒险均通过；不用轮盘124／120／104回合、伤亡2／2／2，使用轮盘97／96／88回合、伤亡1／1／0；不同死亡效果、退场完成才补位、永久阵亡、装备／祝福损失、介绍离开关闭、战中禁换位及存读档继续通过 | 最终Player对应规则／UI检查与 `FULLRUN SUMMARY` |
+| 正式构建 | **18:42:31成功，0错误／0警告，development=false、buildOptions=None**；正式包未另行运行，实际回归来自同源Development包 | `Logs/HealingTargets-WindowsBuild01.json`、同名 `.log`；`Builds/HealingTargets/Windows/CardCards.exe` |
+| 静态与保护 | 差异空白检查通过，Assets缺失meta0／重复GUID0；41个受保护配置／场景／Prefab与启动前快照逐字节一致 | `Logs/HealingTargets-StaticReview.json`、`Logs/HealingTargets-Baseline/protected.json` |
+
+UI输入使用隔离Input System虚拟鼠标与实际Canvas，截图来自隐藏Player的URP RenderTexture；物理鼠标手感仍待人工试玩。所有检查使用 `Logs/RunVerificationHealingTargets-Player01`，不读写正常玩家存档。构建生成的URP写回另存 `Logs/HealingTargets-UniversalRP-build-generated.asset` 后恢复本轮启动前快照；无关未跟踪文件和此前未提交工作保留。
+
+最短人工验收：给带敌方伤害的旋转装“回春”，受伤后用完两次治疗；下次旋转只点敌人应立即结算伤害和自身护盾。静置与双向翻面的混合治疗同样检查，仍有有效队友加盾时应继续要求选择队友。无需Inspector接线。技术学习报告见 `Docs/HealingTargeting-Learning.md`；分发保留整个 `Builds/HealingTargets/Windows/` 目录。
+
+## 历史迭代：2026-12-04 死亡效果区分与延后补位（Windows回归及正式构建完成）
+
+依据：用户要求怪物恢复原死亡效果，人物保持向上淡出，双方均等死亡效果播放完再补位。本节覆盖下方“双方纯向上”的历史表现；永久阵亡、战前重试及换装规则继续沿用。未提交或推送，时间为北京时间（UTC+8）。
+
+实现：怪物恢复原右上漂移22／12像素消散，人物保留向上64像素淡出。`BattleView.RefreshCards` 把仍在退场的卡传入视觉布局；`CardFormationLayout` 保留各自卡位并跳过死亡卡的根变换，退场隐藏后由 `LateUpdate` 自动释放卡位，再让后续角色补位，无需等待额外战斗刷新。战斗判死、禁交互、射程及胜负结算仍即时执行；连续死亡逐个释放已完成的位置。沿用既有场景与Prefab，无新增Inspector绑定或依赖，无配置／Layer／碰撞／动画事件修改。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译及测试构建 | 18:16:47成功，0错误／0警告；独立Development包 | `Logs/DeathTiming-DevelopmentBuild01.json`、同名 `.log` |
+| 实际Windows自动回归 | **18:18:50通过52组，运行错误0**；Direct3D11、1280×720，28张截图；本轮未执行Editor Play Mode | `Logs/DeathTiming-Player01.json`、同名 `.log`、同名 `-Screenshots/` |
+| 死亡与补位专项 | 怪物轨迹恢复22／12、人物仍纯向上；双方存活邻居的根位置与大小在退场期间不变，反复刷新与暂停稳定；动画完成后真实逐帧等待自动补位，不调用Refresh推动；三只怪物错峰死亡保留各自未完成卡位；最终胜利重叠、全灭、换局取消与上一轮永久阵亡存读档继续通过 | 最终Player的 `Ordinary enemy death` 与 `Production casualty path`；本次已查看怪物／人物中间退场截图 |
+| 原规则回归 | 216场固定配装、432场轮盘对照、六次完整24战冒险通过；不用轮盘124／120／104回合、伤亡2／2／2，使用轮盘97／96／88回合、伤亡1／1／0。完整冒险未弱化敌人、未强制胜利；死亡专项仍使用明确的准备夹具 | 最终Player的 `BALANCE`、`TURN BALANCE`、`FULLRUN SUMMARY` |
+| 正式构建 | **18:20:13成功，0错误／0警告，development=false、buildOptions=None**。正式包未另行运行，实际回归来自同源Development包 | `Logs/DeathTiming-WindowsBuild01.json`、同名 `.log`；`Builds/DeathTiming/Windows/CardCards.exe` |
+| 静态与保护 | 差异空白检查通过；无缺失meta／重复GUID；41个受保护配置／场景／Prefab与本轮Unity启动前快照逐字节一致 | `Logs/DeathTiming-StaticReview.json`、`Logs/DeathTiming-Baseline/protected.json` |
+
+自动输入使用隔离Input System虚拟鼠标与真实Canvas；截图为实际隐藏Player的URP RenderTexture输出，物理鼠标手感仍待人工试玩。全部存档使用 `Logs/RunVerificationDeathTiming-Player01`，不读写正常玩家存档。构建自动写回的URP资产另存 `Logs/DeathTiming-UniversalRP-build-generated.asset` 后恢复启动前快照并核对hash；上轮未提交修改及无关未跟踪文件保留。
+
+最短人工验收：多敌战逐只击杀，怪物按旧效果消散完后队伍才补位；我方至少两人时令前排阵亡，观察向上淡出完后后排才移动；退场中暂停／继续，不应提前补位。最新正式包为 `Builds/DeathTiming/Windows/CardCards.exe`，分发保留整个Windows目录。对应学习报告 `Docs/CasualtyRules-Learning.md` 已补视觉卡位、`LateUpdate` 与动画共同控制位置的职责说明。
+
+## 历史迭代：2026-12-04 阵亡与站位（Windows自动回归及正式构建完成）
+
+依据：本次四项优化要求及用户对“保留战前重试机制、结算后永久离队”的明确选择。规则见 `Docs/Plans/2026-12-04-casualty-and-formation.md`，优先于旧战后复活、战中换位规则。时间为北京时间（UTC+8），未提交或推送。
+
+完成：我方阵亡者不再战后复活，携带装备与祝福不返还；存档只保留幸存者并紧凑站位，允许伤亡后继续招募及全灭空队伍终局。战斗中暂留死者身份播放退场，结算演出完成后清理名单。双方死亡纯向上64像素、0.85秒淡出，保留暂停冻结、禁交互及旧演出取消规则。战前可拖动换位；战中调整只换装，拖动与控制器API双重禁止换位，轮盘轮转不变。敌人点击不固定介绍，移出鼠标或死亡即关闭。
+
+接线：沿用 `SampleScene`、`BattleController`、`BattleView`、`BattleInfoPanelView` 和既有卡面Prefab，无新增Inspector绑定。没有新增依赖、修改引擎／输入配置、场景、Prefab、Layer、碰撞或动画事件。既有战中退出恢复本场战前快照的规则按用户选择保留；结算后保存及继续不会复活死者。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与测试包构建 | 17:34:46成功，0错误／0警告，Unity2022.3.62f3c1；独立Development包 | `Logs/CasualtyRules-DevelopmentBuild01.json`、同名 `.log` |
+| 实际Windows自动回归 | **17:37:09通过52组，运行错误0**；Direct3D11、1280×720，28张截图；本轮未执行Editor Play Mode | `Logs/CasualtyRules-Player01.json`、同名 `.log`、同名 `-Screenshots/` |
+| 本轮生产场景专项 | 通过真实前四场结算及招募建立合法双人档；真实鼠标战前换位、普通战斗／调整拒绝换位且无虚影／资源变化、调整仍可实际拖动换装；敌人点击后不固定，移出关闭；真实敌人攻击击杀我方，逐帧中间透明度与纯上移、暂停／刷新不重播；胜利移除死者及其装备祝福、保留幸存物品，Rewards实际存取及保存返回／继续／下一战均不复活；再击杀末名队员，退场后保存不可继续的Lost空队终局 | 最终Player报告 `Production casualty path`、`DeathUi-01/02/03` 三张截图。前四场为弱化敌人生命的专项准备，不代表平衡样本 |
+| 敌方退场与存档服务 | 原独立死亡、胜利重叠、暂停及换局取消回归，新增只向上断言；服务验证死者携带物不转移、背包保留、伤亡后第8战招募、终局空队保存；保留512张地图、奖励及备份检查 | 最终Player报告 `Ordinary enemy death`、`RunServiceChecks` |
+| 原规则与完整冒险 | 216场固定配装、432场有／无轮盘对照，以及种子141／271／811各三次不用／使用轮盘的24战冒险均完成；不用轮盘总回合124／120／104、观察伤亡2／2／2，使用轮盘97／96／88、伤亡1／1／0；完整冒险不降低敌人生命／攻击或强制胜利，仅加速表现 | 最终Player报告 `BALANCE`、`TURN BALANCE`、`FULLRUN SUMMARY`；自动策略不代表人工最优或平衡验收 |
+| 正式Windows构建 | **17:38:21成功，0错误／0警告，development=false、buildOptions=None**；正式包未另行运行，实际回归来自同源Development包 | `Logs/CasualtyRules-WindowsBuild01.json`、同名 `.log`；`Builds/CasualtyRules/Windows/CardCards.exe` |
+| 静态与配置保护 | 差异空白检查通过，Assets无缺失meta／重复GUID；41个受保护配置／场景／Prefab与Unity启动前快照逐字节一致；初始无关未跟踪文件保留 | `Logs/CasualtyRules-StaticReview.json`、`Logs/CasualtyRules-Baseline/protected.json` |
+
+画面使用实际隐藏Windows Player的URP RenderTexture输出；已查看本轮普通我方及最终全灭的中间淡出截图。输入检查使用隔离Input System虚拟鼠标及真实Canvas，物理鼠标手感、永久死亡规则的整局平衡仍待人工试玩。分发需保留整个 `Builds/CasualtyRules/Windows/` 目录。
+
+过程记录：首次沙箱Unity停在Sentinel授权窗口，关闭该进程后获准在沙箱外运行；先行Compile01碰到尚在编写的验证函数引用，未作为通过证据，最终由DevelopmentBuild01完整编译与Player01覆盖。构建自动写回的URP资产另存 `Logs/CasualtyRules-UniversalRP-build-generated.asset`，已恢复本轮启动前快照并核对hash，没有保留项目配置改动。所有自动检查使用 `Logs/RunVerificationCasualtyRules-Player01` 隔离目录，不读写正常玩家存档。
+
+人工验收：打开正式包或 `SampleScene` → 战前拖动换位 → 开战后调整仅换装 → 悬停并点击敌人后移出 → 队员死亡时观察向上淡出 → 幸存者获胜后保存并继续，确认死者及携带物不回来。技术学习见 `Docs/CasualtyRules-Learning.md`。
+
+## 历史迭代：2026-12-04 第二轮界面与换装（Windows自动回归及正式构建完成）
 
 依据：用户本次十一项试玩反馈。新规则见 `Docs/Plans/2026-12-04-ui-equipment-polish.md`，优先于下方历史生命装备规则。以下均为本次实际执行，时间为北京时间（UTC+8）；未提交或推送。
 

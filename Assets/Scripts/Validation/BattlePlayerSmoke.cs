@@ -276,7 +276,8 @@ namespace CardCards.Validation
             yield return CaptureFormationStates(context);
 
             yield return PointerClick(context, CardButton(context, controller.Enemies[0]));
-            Require(context.view.InfoPanel.HasEnemyTooltip && context.view.InfoPanel.Tooltip.IsPinned, "Enemy inspection tooltip did not pin.");
+            Require(context.view.InfoPanel.HasEnemyTooltip && !context.view.InfoPanel.Tooltip.IsPinned,
+                "Enemy click must retain temporary hover details without pinning them.");
             yield return PointerClick(context, CardButton(context, controller.Allies[0]));
             bool inspectedMatches = ReferenceEquals(context.view.InfoPanel.InspectedAlly, controller.Allies[0]);
             Require(inspectedMatches && !context.view.InfoPanel.Tooltip.IsVisible,
@@ -285,7 +286,7 @@ namespace CardCards.Validation
                 + ", expected=" + controller.Allies[0].Name + ", tooltipVisible=" + context.view.InfoPanel.Tooltip.IsVisible
                 + ", tooltipPinned=" + context.view.InfoPanel.Tooltip.IsPinned + ", tooltipTitle=" + context.view.InfoPanel.Tooltip.Title
                 + ", currentMouse=" + (Mouse.current == null ? "none" : Mouse.current.name + "#" + Mouse.current.deviceId));
-            Check(context, "Virtual mouse selects allies in the book and pins enemy details without replacing the equipment page");
+            Check(context, "Virtual mouse selects allies in the book and leaves enemy details temporary without replacing the equipment page");
 
             BattleUnitState actor = controller.Allies[0];
             EquipmentInstance sword = actor.EquipmentGrids[0].Placements[0].Item;

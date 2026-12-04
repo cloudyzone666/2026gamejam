@@ -77,8 +77,8 @@ namespace CardCards.Battle
         public CardFormationLayout AllyFormation { get; private set; }
         public CardFormationLayout EnemyFormation { get; private set; }
         public CardFormationSettings PresentationSettings => runtimePresentationSettings != null ? runtimePresentationSettings : cardFormationSettings;
-        public bool CanReorderCards => controller != null && !controller.IsSuspended && !controller.IsWheelSpinning
-            && !IsTransitionPlaying && (controller.Phase == BattlePhase.Preparation || controller.Phase == BattlePhase.Reorganizing);
+        public bool CanReorderCards => controller != null && controller.CanReorderAllies && !controller.IsWheelSpinning
+            && !IsTransitionPlaying;
 
         public void Initialize(BattleController battleController)
         {
@@ -363,11 +363,13 @@ namespace CardCards.Battle
                 // Reward saves reconstruct encounter definitions; a settled victory must not
                 // bring those monsters back after the disappearance or when loading rewards.
                 bool show = unit.IsAlive && (!isEnemy || controller.Phase != BattlePhase.Victory);
-                if (isEnemy && !unit.IsAlive && !created && card.gameObject.activeSelf && !card.IsDefeatDissolving)
+                if (!unit.IsAlive && !created && card.gameObject.activeSelf && !card.IsDefeatDissolving)
                     card.BeginDefeatDissolve(() => controller == null || !controller.isActiveAndEnabled || controller.IsSuspended);
-                if (isEnemy && card.IsDefeatDissolving)
+                if (card.IsDefeatDissolving)
                 {
                     card.Refresh(false, false, false, false, 0, 0);
+                    // Retain its visual slot until the disappearance finishes; combat ranks already exclude it.
+                    visibleCards.Add(card);
                     continue;
                 }
                 card.gameObject.SetActive(show);

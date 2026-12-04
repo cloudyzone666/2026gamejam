@@ -10,7 +10,7 @@ namespace CardCards.Battle
         RectTransform TooltipAnchor { get; }
     }
 
-    /// <summary>Nonblocking inspection. Hover is temporary; click pins until an outside click or Escape.</summary>
+    /// <summary>Nonblocking inspection. Callers choose temporary previews or pinned equipment details.</summary>
     public sealed class BookTooltipView : MonoBehaviour
     {
         [SerializeField] private RectTransform panel;

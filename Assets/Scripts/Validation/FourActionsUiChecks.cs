@@ -124,25 +124,26 @@ namespace CardCards.Validation
                 yield return Move(mouse, emptyPoint);
                 Require(!view.InfoPanel.Tooltip.IsVisible, "Hover details did not disappear after the pointer left the enemy.");
                 yield return Click(mouse, CardCenter(view, controller.Enemies[0]), MouseButton.Left);
-                Require(view.InfoPanel.HasEnemyTooltip && view.InfoPanel.Tooltip.IsPinned &&
+                Require(view.InfoPanel.HasEnemyTooltip && !view.InfoPanel.Tooltip.IsPinned &&
                     ReferenceEquals(view.InfoPanel.InspectedAlly, originalInspection),
-                    "Enemy click must pin its tooltip and preserve ally equipment inspection.");
-                BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Pinned monster details");
+                    "Enemy click must retain a temporary tooltip and preserve ally equipment inspection.");
+                BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Clicked monster hover details");
                 yield return Move(mouse, emptyPoint);
-                Require(view.InfoPanel.Tooltip.IsPinned, "Pinned details vanished when the pointer moved away.");
-                yield return PressKey(keyboard, Key.Escape);
-                Require(!view.InfoPanel.Tooltip.IsVisible, "Escape must close pinned details.");
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Clicked enemy details remained after pointer exit.");
                 yield return Click(mouse, CardCenter(view, controller.Enemies[0]), MouseButton.Left);
-                Require(view.InfoPanel.Tooltip.IsPinned && ReferenceEquals(Mouse.current, mouse),
-                    "Outside-click verification requires pinned details and its isolated virtual Mouse.current.");
+                yield return PressKey(keyboard, Key.Escape);
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Escape must close temporary enemy details.");
+                yield return Click(mouse, CardCenter(view, controller.Enemies[0]), MouseButton.Left);
+                Require(view.InfoPanel.HasEnemyTooltip && !view.InfoPanel.Tooltip.IsPinned && ReferenceEquals(Mouse.current, mouse),
+                    "Outside-click verification requires temporary enemy details and its isolated virtual Mouse.current.");
                 RectTransform tooltipPanel = ReadField<RectTransform>(view.InfoPanel.Tooltip, "panel");
                 Require(!RectTransformUtility.RectangleContainsScreenPoint(tooltipPanel, emptyPoint, null),
                     "Outside-click test point unexpectedly lies inside the tooltip.");
                 yield return Click(mouse, emptyPoint, MouseButton.Left,
                     step => TracePointer(view, mouse, emptyPoint, "outside-click " + step, inputDiagnostics));
                 string outsideTrace = TracePointer(view, mouse, emptyPoint, "outside-click assertion", inputDiagnostics);
-                Require(!view.InfoPanel.Tooltip.IsVisible, "Clicking outside pinned details must close them. " + outsideTrace);
-                checks.Add("Real enemy hover previews and pointer exit hides; click pins, outside click/Escape closes, the book retains its ally, and tooltip graphics never block UI input");
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Clicking outside enemy details must close them. " + outsideTrace);
+                checks.Add("Real enemy hover and click show temporary details only; pointer exit/outside click/Escape closes them while the book retains its ally and tooltip graphics never block UI input");
 
                 // Keep the model's identity order even though the ally row is visually reversed.
                 Vector2 first = CardPosition(view, originalOrder[0]);

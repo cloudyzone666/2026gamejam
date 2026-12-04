@@ -63,6 +63,7 @@ namespace CardCards.Battle
         public bool CanModifyEquipment => isActiveAndEnabled && battleInitialized && !IsSuspended && !IsPresenting &&
             (Phase == BattlePhase.Preparation || Phase == BattlePhase.Reorganizing ||
                 externalEquipmentPermission && Phase == BattlePhase.Victory);
+        public bool CanReorderAllies => CanModifyEquipment && Phase == BattlePhase.Preparation;
         public IReadOnlyList<string> RecentLogs => recentLogs;
         public EffectTarget PendingTargetRule => pendingPlan != null && chosenTargets.Count < pendingPlan.TargetRules.Count
             ? pendingPlan.TargetRules[chosenTargets.Count] : EffectTarget.EnemySingle;
@@ -311,7 +312,7 @@ namespace CardCards.Battle
                 ActionPoints--;
                 hasReorganized = true;
                 Phase = BattlePhase.Reorganizing;
-                Log("进入整顿：可调整站位和装备，完成后主动退出。");
+                Log("进入整顿：只能更换装备，站位仅可在战前整备时调整；完成后主动退出。");
                 RefreshView();
                 return true;
             }
@@ -479,9 +480,9 @@ namespace CardCards.Battle
         }
 
         public bool RestoreParty(IReadOnlyList<BattleUnitState> restoredAllies, InventoryGridState restoredBackpack,
-            EnemyDefinition[] encounter)
+            EnemyDefinition[] encounter, bool allowEmptyParty = false)
         {
-            if (restoredAllies == null || restoredAllies.Count < 1 || restoredAllies.Count > 4 || restoredBackpack == null)
+            if (restoredAllies == null || restoredAllies.Count < (allowEmptyParty ? 0 : 1) || restoredAllies.Count > 4 || restoredBackpack == null)
                 return OperationFailed("存档队伍或背包无效。", out _);
             var restored = new List<BattleUnitState>();
             foreach (BattleUnitState ally in restoredAllies)
@@ -498,6 +499,15 @@ namespace CardCards.Battle
             battleInitialized = true;
             PrepareEncounter(nextEnemies);
             return true;
+        }
+
+        // Keep fallen units identifiable during combat; release them after their result presentation.
+        public void RemoveFallenAlliesAfterBattle()
+        {
+            if (Phase != BattlePhase.Victory && Phase != BattlePhase.Defeat) return;
+            allies.RemoveAll(ally => !ally.IsAlive);
+            if (SelectedAlly != null && !SelectedAlly.IsAlive) SelectedAlly = null;
+            RefreshView();
         }
 
         // Loading a reward/result screen restores its battle phase without firing BattleEnded again.
@@ -776,7 +786,7 @@ namespace CardCards.Battle
 
         public bool TryMoveAlly(BattleUnitState unit, int livingIndex, out string error)
         {
-            if (!CanModifyEquipment) return OperationFailed("仅整备或整顿时可以调整站位。", out error);
+            if (!CanReorderAllies) return OperationFailed("只能在战前整备时调整站位；战中调整仅可更换装备。", out error);
             if (unit == null || !unit.IsAlive || !allies.Contains(unit))
                 return OperationFailed("只能移动当前队伍的存活角色。", out error);
             var living = new List<BattleUnitState>();
@@ -952,7 +962,7 @@ namespace CardCards.Battle
                     step.ExecuteBonus ? $"（目标生命≤{2 * step.AttackValue}时额外伤害{step.AttackValue}）" : string.Empty;
                 if (step.GrantMirrorReflection) suffix += $"；下次护盾吸收伤害时等量返伤，最多{step.ReflectionLimit}，一次，下次我方回合到期";
                 if (step.RequiresVulnerable) suffix += "（命中破绽目标时）";
-                if (step.Kind == EffectKind.Heal && step.IsSkill)
+                if (step.Kind == EffectKind.Heal)
                 {
                     if (actor.HealingChargesRemaining == 0) { value = 0; suffix += "（治疗次数耗尽）"; }
                     else suffix += $"（本战剩余{actor.HealingChargesRemaining}次，全满不消耗）";

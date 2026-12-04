@@ -71,6 +71,7 @@ namespace CardCards.Validation
             CheckDistribution(report);
             yield return CheckPlaytestUi(run, report, reportPath);
             yield return BattlePresentationChecks.VerifyIndividualEnemyFade(run, report, reportPath);
+            yield return CheckPermanentDeathUi(run, report, reportPath);
             yield return SceneChecks(run, report, reportPath);
             yield return ComparisonSamples(run.Chapter, report);
             yield return FullRunsWithWheel(run, report, reportPath);
@@ -216,6 +217,7 @@ namespace CardCards.Validation
                 Require(battle.SelectedAlly == null && battle.Phase == BattlePhase.Reorganizing && resources == PlaytestResources(run),
                     "Reorganization blank cancellation changed its phase or resources.");
                 report.checks.Add("Playtest UI: obsolete battlefield/book/run labels hidden after refresh; bright AP and end-turn together in middle row; actual card/action hover includes every blessing effect in parentheses with unclipped body; isolated Input System mouse and real Canvas button/card/backpack clicks preserve selection, while battlefield blank clicks clear actor/pending action without HP/shield/AP/form/operation/healing/wheel changes");
+                yield return CheckExhaustedHealingUi(run, report, reportPath, mouse);
             }
             finally
             {
@@ -229,6 +231,320 @@ namespace CardCards.Validation
                 InputSystem.settings = previousSettings;
                 UnityEngine.Object.Destroy(settings);
             }
+        }
+
+        private static IEnumerator CheckExhaustedHealingUi(RunController run, BattleVerificationReport report, string reportPath, Mouse mouse)
+        {
+            run.StartNewRun(141); InvokeBlessing("SelectStartingBlessing", run);
+            Require(run.EnterNode(run.Progress.map.GetAvailableNodes(null)[0].id), "Could not enter the exhausted-healing UI fixture.");
+            BattleController battle = run.Battle;
+            BattleView view = run.BattleView;
+            BattleUnitState actor = battle.Allies[0];
+            Require(battle.TryEquipSkill(actor, run.Chapter.FindSkill("blessing_renewal"), out _),
+                "Could not equip the authored Renewal blessing for real UI targeting.");
+            for (int exhausted = 0; exhausted <= 1; exhausted++)
+            {
+                Require(battle.BeginEncounter(new[] { new EnemyDefinition { maxHealth = 500, maxArmor = 0, intentDamage = new[] { 1 } } }),
+                    "Could not prepare the exhausted-healing UI target.");
+                // Start upside down so this real rotation uses the sword's enemy damage,
+                // followed by Renewal's ally heal and self shield. Only fixture setup mutates pose/resources.
+                if (!actor.IsRotated) actor.Rotate();
+                BattlePresentationChecks.StartRuleFixture(battle);
+                if (exhausted != 0) { actor.ConsumeHealingCharge(); actor.ConsumeHealingCharge(); }
+                actor.ApplyDamage(actor.CurrentArmor + actor.CurrentHealth - 10);
+                view.Refresh(); run.View.Refresh();
+                yield return null; yield return null;
+                yield return MovePlaytestPointer(mouse, CardFormationChecks.BattlefieldEmptyPoint(view));
+                CharacterCardView allyCard = FindUnitCard(view, actor);
+                CharacterCardView enemyCard = FindUnitCard(view, battle.Enemies[0]);
+                Button rotate = Get<Button>(view, "rotateButton");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(allyCard), report,
+                    exhausted == 0 ? "Renewal with charges selects actor" : "Exhausted Renewal selects actor");
+                Require(ReferenceEquals(battle.SelectedAlly, actor), "The healing UI fixture could not select its actor.");
+                yield return MovePlaytestPointer(mouse, PlaytestCenter((RectTransform)rotate.transform));
+                Text body = Get<Text>(view.InfoPanel.Tooltip, "bodyText");
+                Require(view.InfoPanel.Tooltip.IsVisible && body.text.Contains("回春") &&
+                    body.text.Contains(exhausted == 0 ? "本战剩余2次" : "治疗次数耗尽"),
+                    "Real rotation hover lost the remaining-charge or exhausted-healing explanation.");
+                if (exhausted != 0)
+                    yield return RunVerification.Capture(report, reportPath, "HealingUi-01-exhausted-rotation-preview");
+                int ap = battle.ActionPoints, health = actor.CurrentHealth, shield = actor.CurrentArmor;
+                int enemyHealth = battle.Enemies[0].CurrentHealth;
+                yield return ClickPlaytestPointer(mouse, PlaytestCenter((RectTransform)rotate.transform), report,
+                    exhausted == 0 ? "Renewal with charges begins rotation" : "Exhausted Renewal begins rotation");
+                Require(battle.Phase == BattlePhase.SelectingTarget && battle.PendingTargetRule == EffectTarget.EnemySingle &&
+                    battle.ActionPoints == ap && !actor.HasUsedRotation,
+                    "Mixed rotation must first request the enemy without spending AP or the operation.");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(enemyCard), report,
+                    exhausted == 0 ? "Renewal with charges selects enemy" : "Exhausted Renewal enemy click commits immediately");
+                if (exhausted == 0)
+                {
+                    Require(battle.Phase == BattlePhase.SelectingTarget && battle.PendingTargetRule == EffectTarget.AllySingle &&
+                        battle.ActionPoints == ap && battle.Enemies[0].CurrentHealth == enemyHealth,
+                        "Available healing must retain its explicit ally target and defer the complete action.");
+                    yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(allyCard), report,
+                        "Renewal with charges confirms ally healing");
+                }
+                Require(battle.Phase == BattlePhase.PlayerTurn && actor.HasUsedRotation && !actor.IsRotated &&
+                    battle.ActionPoints == ap - 1 && battle.Enemies[0].CurrentHealth < enemyHealth && actor.CurrentArmor > shield &&
+                    actor.HealingChargesRemaining == (exhausted == 0 ? 1 : 0) &&
+                    (exhausted == 0 ? actor.CurrentHealth > health : actor.CurrentHealth == health),
+                    "Actual mixed-rotation clicks failed to commit damage/self shield once, heal only with charges, or skipped the exhausted ally-target cancellation.");
+                view.InfoPanel.CloseTooltip();
+            }
+            report.checks.Add("Exhausted healing real UI: authored Renewal on a sword rotation uses actual Canvas/Input System mouse clicks; with charges enemy selection waits for an ally before spending one AP/healing charge; at zero charges actor -> rotation -> enemy immediately commits damage and self shield without an ally target or healing, while real hover retains the exhausted-healing explanation");
+        }
+
+        private static IEnumerator CheckPermanentDeathUi(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            run.StartNewRun(141); InvokeBlessing("SelectStartingBlessing", run);
+            BattleController battle = run.Battle;
+            BattleView view = run.BattleView;
+            // Reach an actual recruitment checkpoint so subsequent production saves remain legal.
+            // These four setup victories weaken fixture enemies; they are not balance samples.
+            for (int fight = 1; fight <= 4; fight++)
+            {
+                Require(run.EnterNode(run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId)[0].id),
+                    "Could not enter the casualty setup encounter.");
+                Require(battle.TryEquipSkill(battle.Allies[0], run.Chapter.FindSkill("blessing_sharp"), out _),
+                    "Could not equip the casualty setup attack.");
+                BattlePresentationChecks.StartRuleFixture(battle);
+                BattlePresentationChecks.PrepareVictory(battle);
+                view.CompletePresentationForVerification();
+                Require(run.Progress.stage == RunStage.Rewards && !view.IsTransitionPlaying,
+                    "Casualty setup victory did not settle.");
+                if (fight == 4)
+                {
+                    Require(run.ClaimRecruit(0), "Casualty setup could not recruit its second ally.");
+                    Require(run.ClaimSkill(run.Progress.rewards.recruitBlessingOptions[0], 1),
+                        "Casualty setup could not resolve the recruited ally's blessing.");
+                }
+                run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+            }
+            Require(battle.Allies.Count == 2 && run.Progress.stage == RunStage.Map,
+                "Casualty UI fixture requires a legitimately recruited two-person party.");
+            Require(run.EnterNode(run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId)[0].id),
+                "Could not enter the permanent-death encounter.");
+            BattleUnitState survivor = battle.Allies[0], fallen = battle.Allies[1];
+            Require(battle.BeginEncounter(new[] { new EnemyDefinition { maxHealth = 500, maxArmor = 0, intentDamage = new[] { 1 } } }),
+                "Could not prepare the deterministic one-hit casualty fixture.");
+            Require(battle.TryEquipSkill(fallen, run.Chapter.FindSkill("blessing_mirror_reflection"), out _),
+                "Could not prepare the casualty's owned blessing.");
+            Require(battle.TryGrantEquipment(run.Chapter.rewardEquipment[0], out _), "Could not grant casualty-owned equipment.");
+            EquipmentInstance lostItem = battle.Backpack.Placements[0].Item;
+            Require(battle.TryAutoMoveEquipment(lostItem, battle.Backpack, fallen, out _), "Could not equip casualty-owned equipment.");
+            Require(battle.TryGrantEquipment(run.Chapter.rewardEquipment[1], out _), "Could not grant surviving shared equipment.");
+            EquipmentInstance keptItem = battle.Backpack.Placements[0].Item;
+            string fallenId = fallen.InstanceId, lostItemId = lostItem.Id;
+            var module = EventSystem.current.currentInputModule as InputSystemUIInputModule;
+            Require(module != null && module.actionsAsset != null, "Permanent-death UI checks require the real Input System UI module.");
+            InputActionAsset actions = module.actionsAsset;
+            InputDevice[] previousDevices = actions.devices.HasValue ? actions.devices.Value.ToArray() : null;
+            InputSettings previousSettings = InputSystem.settings;
+            InputSettings settings = UnityEngine.Object.Instantiate(previousSettings);
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+#if UNITY_EDITOR
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+#endif
+            Mouse previousMouse = Mouse.current;
+            Keyboard previousKeyboard = Keyboard.current;
+            Mouse mouse = null;
+            Keyboard keyboard = null;
+            var suspendedDevices = new List<InputDevice>();
+            try
+            {
+                InputSystem.settings = settings;
+                foreach (InputDevice device in InputSystem.devices)
+                {
+                    if (!(device is Mouse) && !(device is Keyboard) || !device.enabled) continue;
+                    suspendedDevices.Add(device); InputSystem.DisableDevice(device);
+                }
+                mouse = InputSystem.AddDevice<Mouse>("PermanentDeathUiMouse");
+                keyboard = InputSystem.AddDevice<Keyboard>("PermanentDeathUiKeyboard");
+                actions.devices = new InputDevice[] { mouse, keyboard };
+                mouse.MakeCurrent(); keyboard.MakeCurrent();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return MovePlaytestPointer(mouse, Vector2.zero);
+                CharacterCardView fallenCard = FindUnitCard(view, fallen);
+                CharacterCardView survivorCard = FindUnitCard(view, survivor);
+                Vector2 front = view.AllyFormation.GetCardScreenPosition(survivorCard);
+                yield return DragDeathCheckPointer(mouse, CardFormationChecks.ClickablePoint(fallenCard), front + Vector2.right * 70f);
+                Require(ReferenceEquals(battle.Allies[0], fallen) && ReferenceEquals(battle.Allies[1], survivor),
+                    "Real preparation drag must insert the recruit in front of the original ally.");
+                yield return new WaitForSecondsRealtime(.2f);
+                CharacterCardView enemyCard = FindUnitCard(view, battle.Enemies[0]);
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(enemyCard), report, "Enemy introduction remains temporary after click");
+                Require(view.InfoPanel.HasEnemyTooltip && !view.InfoPanel.Tooltip.IsPinned,
+                    "A real enemy click pinned its introduction.");
+                BattlePresentationChecks.VerifyTooltipAvoidance(view.InfoPanel.Tooltip, "Clicked enemy introduction");
+                Vector2 empty = CardFormationChecks.BattlefieldEmptyPoint(view);
+                yield return MovePlaytestPointer(mouse, empty);
+                Require(!view.InfoPanel.Tooltip.IsVisible, "Enemy introduction remained visible after its clicked card lost hover.");
+
+                BattlePresentationChecks.StartRuleFixture(battle);
+                string resources = PlaytestResources(run);
+                Require(!battle.CanReorderAllies && !view.CanReorderCards && !battle.TryMoveAlly(fallen, 1, out _),
+                    "Ordinary player turns must reject formation changes.");
+                yield return DragDeathCheckPointer(mouse, CardFormationChecks.ClickablePoint(fallenCard),
+                    view.AllyFormation.GetCardScreenPosition(survivorCard) - Vector2.right * 70f, fallenCard);
+                Require(resources == PlaytestResources(run) && ReferenceEquals(battle.Allies[0], fallen),
+                    "A real combat drag changed formation or combat resources.");
+                battle.SelectAlly(survivor);
+                Require(battle.BeginAction(BattleActionKind.Reorganize) && battle.CanModifyEquipment &&
+                    !battle.CanReorderAllies && !view.CanReorderCards, "Adjustment must permit equipment changes only.");
+                resources = PlaytestResources(run);
+                Require(!battle.TryMoveAlly(fallen, 1, out _), "Adjustment allowed a direct battle formation change.");
+                yield return DragDeathCheckPointer(mouse, CardFormationChecks.ClickablePoint(fallenCard),
+                    view.AllyFormation.GetCardScreenPosition(survivorCard) - Vector2.right * 70f, fallenCard);
+                Require(resources == PlaytestResources(run) && ReferenceEquals(battle.Allies[0], fallen),
+                    "Adjustment card drag changed formation or resources.");
+                view.InfoPanel.InspectUnit(survivor);
+                yield return null; yield return null;
+                EquipmentItemView keptView = null;
+                foreach (EquipmentItemView item in view.GetComponentsInChildren<EquipmentItemView>())
+                    if (ReferenceEquals(item.Item, keptItem)) { keptView = item; break; }
+                InventoryGridView destination = null;
+                foreach (InventoryGridView grid in view.InfoPanel.GetComponentsInChildren<InventoryGridView>())
+                    if (grid.Grid != null && ReferenceEquals(grid.Grid.Owner, survivor) && grid.Grid.AllowedKind == keptItem.Definition.kind)
+                    { destination = grid; break; }
+                Require(keptView != null && destination != null, "Adjustment equipment drag has no visible source or matching slot.");
+                RectTransform slot = destination.Rect;
+                Vector2 drop = RectTransformUtility.WorldToScreenPoint(null,
+                    slot.TransformPoint(new Vector3(slot.rect.xMin + 20f, slot.rect.yMax - 20f, 0f)));
+                int ap = battle.ActionPoints;
+                yield return DragDeathCheckPointer(mouse, PlaytestCenter((RectTransform)keptView.transform), drop);
+                Require(ReferenceEquals(keptItem.Grid, destination.Grid) && battle.ActionPoints == ap &&
+                    ReferenceEquals(battle.Allies[0], fallen), "Adjustment failed to equip through the actual pointer drag or changed formation/AP.");
+                battle.ExitReorganization();
+                yield return MovePlaytestPointer(mouse, empty);
+
+                yield return BattlePresentationChecks.WaitForFormationToSettle(view.AllyFormation);
+                Vector2 survivorPosition = ((RectTransform)survivorCard.transform).anchoredPosition;
+                Vector3 survivorScale = survivorCard.transform.localScale;
+                fallen.ApplyDamage(fallen.CurrentArmor + fallen.CurrentHealth - 1);
+                Vector2 deathOrigin = ((RectTransform)fallenCard.transform).anchoredPosition;
+                battle.EndPlayerTurn(); view.CompletePresentationForVerification();
+                float deadline = Time.realtimeSinceStartup + 8f;
+                while (fallen.IsAlive)
+                { Require(Time.realtimeSinceStartup < deadline, "The actual enemy attack did not kill the front ally."); yield return null; }
+                Require(battle.Phase != BattlePhase.Defeat && survivor.IsAlive && fallenCard.gameObject.activeSelf && fallenCard.IsDefeatDissolving &&
+                    !fallenCard.GetComponent<CanvasGroup>().blocksRaycasts, "Ordinary ally death vanished instantly, blocked input, or incorrectly ended the party.");
+                BattlePresentationChecks.RequireRootPose(survivorCard, survivorPosition, survivorScale, "Ally death start");
+                yield return new WaitForSecondsRealtime(.2f);
+                CanvasGroup deathGroup = fallenCard.GetComponent<CanvasGroup>();
+                Vector2 raised = ((RectTransform)fallenCard.transform).anchoredPosition;
+                Require(deathGroup.alpha > 0f && deathGroup.alpha < 1f && raised.y > deathOrigin.y && Mathf.Abs(raised.x - deathOrigin.x) < .1f,
+                    "An ordinary fallen ally must visibly rise vertically through intermediate alpha.");
+                BattlePresentationChecks.RequireRootPose(survivorCard, survivorPosition, survivorScale, "Ally death intermediate frame");
+                for (int i = 0; i < 3; i++) view.Refresh();
+                BattlePresentationChecks.RequireRootPose(survivorCard, survivorPosition, survivorScale, "Ally death refresh");
+                float frozenAlpha = deathGroup.alpha;
+                run.OpenPauseMenu();
+                yield return new WaitForSecondsRealtime(.2f);
+                Require(fallenCard.IsDefeatDissolving && Mathf.Approximately(deathGroup.alpha, frozenAlpha) &&
+                    ((RectTransform)fallenCard.transform).anchoredPosition == raised, "Pause/refresh restarted or advanced the ally death effect.");
+                BattlePresentationChecks.RequireRootPose(survivorCard, survivorPosition, survivorScale, "Ally death pause");
+                run.ClosePauseMenu();
+                yield return RunVerification.Capture(report, reportPath, "DeathUi-01-ally-rises-and-fades");
+                while (fallenCard.gameObject.activeSelf || battle.Phase == BattlePhase.EnemyTurn)
+                {
+                    Require(Time.realtimeSinceStartup < deadline, "Ally disappearance or the enemy turn never finished.");
+                    if (fallenCard.gameObject.activeSelf)
+                        BattlePresentationChecks.RequireRootPose(survivorCard, survivorPosition, survivorScale, "Ally death before completion");
+                    yield return null;
+                }
+                yield return BattlePresentationChecks.WaitForCenteredCard(survivorCard,
+                    "Ally formation did not compact automatically after its death effect.");
+                view.CompletePresentationForVerification();
+                Require(battle.Allies.Count == 2 && !fallen.IsAlive && run.CaptureParty().allies.Count == 1,
+                    "A death must remain identifiable during battle while snapshots omit its owned loadout.");
+                BattlePresentationChecks.PrepareVictory(battle);
+                Require(run.Progress.stage == RunStage.Rewards && run.Progress.party.allies.Count == 1,
+                    "Victory revived the casualty or saved it in the reward party.");
+                view.CompletePresentationForVerification();
+                Require(battle.Allies.Count == 1 && ReferenceEquals(battle.Allies[0], survivor) &&
+                    !fallenCard.gameObject.activeSelf && ReferenceEquals(keptItem.Grid.Owner, survivor),
+                    "Result completion failed to remove the casualty or preserve the surviving equipped item.");
+                var saves = new RunSaveService(RunVerification.RequireIsolatedSaveDirectory());
+                Require(saves.TryLoad(out RunProgress saved, out string loadError), "Casualty reward save could not load: " + loadError);
+                Require(saved.stage == RunStage.Rewards && saved.party.allies.Count == 1 &&
+                    !JsonUtility.ToJson(saved.party).Contains(fallenId) && !JsonUtility.ToJson(saved.party).Contains(lostItemId) &&
+                    !JsonUtility.ToJson(saved.party).Contains("blessing_mirror_reflection") && JsonUtility.ToJson(saved.party).Contains(keptItem.Id),
+                    "Durable reward save retained a casualty/loadout/blessing or lost the surviving equipment.");
+                Require(run.SaveAndReturnToTitle() && run.ContinueRun() && battle.Allies.Count == 1,
+                    "Rewards reload restored the fallen ally.");
+                string restored = JsonUtility.ToJson(run.CaptureParty());
+                Require(!restored.Contains(fallenId) && !restored.Contains(lostItemId) && !restored.Contains("blessing_mirror_reflection") && restored.Contains(keptItem.Id),
+                    "Rewards reload returned the casualty's equipment/blessings to the party or backpack.");
+                run.SkipEquipment(); run.SkipSkill(); run.ContinueAfterRewards();
+                Require(run.EnterNode(run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId)[0].id) && battle.Allies.Count == 1 &&
+                    battle.Allies[0].InstanceId == survivor.InstanceId, "The next encounter revived or replaced the surviving party.");
+                Require(run.Progress.TryValidate(out string validation), "Permanent casualty checkpoint is invalid: " + validation);
+                yield return RunVerification.Capture(report, reportPath, "DeathUi-02-next-encounter-one-survivor");
+
+                Require(battle.BeginEncounter(new[] { new EnemyDefinition { maxHealth = 500, maxArmor = 0, intentDamage = new[] { 1 } } }),
+                    "Could not prepare the terminal death fixture.");
+                BattleUnitState lastAlly = battle.Allies[0];
+                CharacterCardView lastCard = FindUnitCard(view, lastAlly);
+                lastAlly.ApplyDamage(lastAlly.CurrentArmor + lastAlly.CurrentHealth - 1);
+                BattlePresentationChecks.StartRuleFixture(battle);
+                Vector2 lastOrigin = ((RectTransform)lastCard.transform).anchoredPosition;
+                battle.EndPlayerTurn(); view.CompletePresentationForVerification();
+                deadline = Time.realtimeSinceStartup + 8f;
+                while (battle.Phase != BattlePhase.Defeat)
+                { Require(Time.realtimeSinceStartup < deadline, "The final actual enemy attack did not defeat the party."); yield return null; }
+                Require(lastCard.gameObject.activeSelf && lastCard.IsDefeatDissolving && run.Progress.stage == RunStage.Lost &&
+                    run.Progress.party.allies.Count == 0 && !run.CanContinue, "Final ally death vanished instantly or retained a continuable party.");
+                yield return new WaitForSecondsRealtime(.2f);
+                Vector2 lastRaised = ((RectTransform)lastCard.transform).anchoredPosition;
+                float lastAlpha = lastCard.GetComponent<CanvasGroup>().alpha;
+                Require(lastAlpha > 0f && lastAlpha < 1f && lastRaised.y > lastOrigin.y && Mathf.Abs(lastRaised.x - lastOrigin.x) < .1f,
+                    "The final ally must also rise vertically and fade through intermediate alpha during defeat.");
+                yield return RunVerification.Capture(report, reportPath, "DeathUi-03-final-ally-defeat-fade");
+                yield return BattlePresentationChecks.WaitForPresentation(view);
+                Require((lastCard == null || !lastCard.gameObject.activeSelf) && battle.Allies.Count == 0 && !run.CanContinue,
+                    "Defeat presentation failed to remove the final ally.");
+                Require(saves.TryLoad(out saved, out loadError) && saved.stage == RunStage.Lost && saved.party.allies.Count == 0 &&
+                    !JsonUtility.ToJson(saved.party).Contains(keptItem.Id), "The terminal durable save retained the final ally or its equipment: " + loadError);
+                report.checks.Add("Production casualty path: four explicit setup wins and real recruitment create a legal two-person save; real preparation drag reorders; combat/adjustment reject direct and pointer movement without ghosts/resource changes while adjustment still equips by real drag; real enemy click details vanish on pointer exit; actual lethal enemy attack raises/fades one ally with pause/refresh stability, keeps the survivor's root position/scale fixed until completion, then compacts automatically through real frames; victory removes it and its owned equipment/blessings without returning them to backpack; surviving equipment, Rewards save/reload and next-encounter party remain intact; final actual defeat also rises/fades and commits an uncontinuable empty-party Lost save");
+            }
+            finally
+            {
+                if (run.IsPaused) run.ClosePauseMenu();
+                view.InfoPanel.CloseTooltip();
+                actions.devices = previousDevices;
+                if (mouse != null && mouse.added) InputSystem.RemoveDevice(mouse);
+                if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
+                foreach (InputDevice device in suspendedDevices) if (device.added) InputSystem.EnableDevice(device);
+                if (previousMouse != null && previousMouse.added) previousMouse.MakeCurrent();
+                if (previousKeyboard != null && previousKeyboard.added) previousKeyboard.MakeCurrent();
+                InputSystem.settings = previousSettings;
+                UnityEngine.Object.Destroy(settings);
+            }
+        }
+
+        private static CharacterCardView FindUnitCard(BattleView view, BattleUnitState unit)
+        {
+            foreach (CharacterCardView card in view.GetComponentsInChildren<CharacterCardView>())
+                if (ReferenceEquals(card.Unit, unit)) return card;
+            throw new InvalidOperationException("TurnWheelVerification: No visible card for " + unit.Name);
+        }
+
+        private static IEnumerator DragDeathCheckPointer(Mouse mouse, Vector2 start, Vector2 end, CharacterCardView forbiddenCard = null)
+        {
+            yield return MovePlaytestPointer(mouse, start);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = start }.WithButton(MouseButton.Left));
+            yield return null; yield return null;
+            for (int step = 1; step <= 6; step++)
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = Vector2.Lerp(start, end, step / 6f) }.WithButton(MouseButton.Left));
+                yield return null; yield return null;
+                if (forbiddenCard != null)
+                    Require(Get<RectTransform>(forbiddenCard, "dragGhost") == null,
+                        "A character drag ghost appeared during combat or equipment-only adjustment.");
+            }
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = end });
+            yield return null; yield return null;
         }
 
         private static void RequirePlaytestTooltipFits(BookTooltipView tooltip)

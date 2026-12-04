@@ -55,7 +55,7 @@ namespace CardCards.Battle
                     if (ally.IsAlive) { inspectedAlly = ally; break; }
             }
             if (inspectedItem != null && !ItemExists(inspectedItem)) CloseTooltip();
-            if (inspectedEnemy != null && !Contains(view.Controller.Enemies, inspectedEnemy)) CloseTooltip();
+            if (inspectedEnemy != null && (!Contains(view.Controller.Enemies, inspectedEnemy) || !inspectedEnemy.IsAlive)) CloseTooltip();
             if (previewedAlly != null && (!Contains(view.Controller.Allies, previewedAlly) || !previewedAlly.IsAlive)) CloseTooltip();
             healthValueText.text = inspectedAlly == null ? "—" : $"{inspectedAlly.CurrentHealth}/{inspectedAlly.MaxHealth}";
             attackValueText.text = inspectedAlly == null ? "—" : inspectedAlly.Attack.ToString();
@@ -88,7 +88,12 @@ namespace CardCards.Battle
         public void InspectUnit(BattleUnitState unit)
         {
             if (unit == null || !CanInspect) return;
-            if (unit.IsEnemy) ShowEnemy(unit, this, PointerPosition(), true);
+            if (unit.IsEnemy)
+            {
+                RectTransform card = FindUnitRect(unit);
+                BookTooltipTarget source = card == null ? null : card.GetComponent<BookTooltipTarget>();
+                if (source != null) ShowEnemy(unit, source, PointerPosition());
+            }
             else
             {
                 inspectedAlly = unit;
@@ -99,7 +104,7 @@ namespace CardCards.Battle
 
         public void InspectItem(EquipmentInstance item) { ShowItem(item, this, PointerPosition(), true); }
         public void PreviewItem(EquipmentInstance item, Object source, Vector2 position) { ShowItem(item, source, position, false); }
-        public void PreviewEnemy(BattleUnitState unit, Object source, Vector2 position) { ShowEnemy(unit, source, position, false); }
+        public void PreviewEnemy(BattleUnitState unit, Object source, Vector2 position) { ShowEnemy(unit, source, position); }
         public void PreviewCharacter(BattleUnitState unit, Object source, Vector2 position)
         {
             if (unit == null || unit.IsEnemy || !unit.IsAlive || !CanInspect
@@ -133,15 +138,14 @@ namespace CardCards.Battle
             tooltip.Show(item.Definition.displayName, DescribeItem(item), source, position, pinned);
         }
 
-        private void ShowEnemy(BattleUnitState unit, Object source, Vector2 position, bool pinned)
+        private void ShowEnemy(BattleUnitState unit, Object source, Vector2 position)
         {
-            if (unit == null || !CanInspect || tooltip == null) return;
-            if (!pinned && tooltip.IsPinned) return;
+            if (unit == null || !unit.IsEnemy || !unit.IsAlive || !CanInspect || tooltip == null || tooltip.IsPinned) return;
             inspectedEnemy = unit;
             previewedAlly = null;
             inspectedItem = null;
             inspectedAction = null;
-            tooltip.Show(unit.Name, DescribeEnemy(unit), source, position, pinned, FindUnitRect(unit));
+            tooltip.Show(unit.Name, DescribeEnemy(unit), source, position, false, FindUnitRect(unit));
         }
 
         public void PreviewAction(BattleActionKind action, Object source, Vector2 position)
@@ -158,13 +162,13 @@ namespace CardCards.Battle
         {
             BattleController controller = view.Controller;
             if (action == BattleActionKind.Reorganize && controller.Phase == BattlePhase.Reorganizing)
-                return "退出整顿 · 0 AP\n退出后才能继续行动；请主动结束我方回合。";
+                return "退出整顿 · 0 AP\n整顿期间仅可更换装备，换位仅限战前整备。\n退出后才能继续行动；请主动结束我方回合。";
             int cost = action == BattleActionKind.Standby ? 0 : action == BattleActionKind.Flip ? 2 : 1;
             var text = new StringBuilder($"消耗 {cost} AP\n");
             string reason;
             text.AppendLine(controller.CanBeginAction(action, out reason) ? "当前可以执行" : reason);
             if (action == BattleActionKind.Reorganize)
-                text.Append("拖动我方角色换位、整理装备；完成后主动退出，退出免费。");
+                text.Append("仅更换装备；角色换位仅限战前整备。完成后主动退出，退出免费。");
             else
             {
                 BattleUnitState actor = controller.SelectedAlly ?? inspectedAlly;

@@ -74,7 +74,7 @@ namespace CardCards.Validation
             { Require(Time.realtimeSinceStartup < deadline, "Missing New Input System UI module."); yield return null; }
             yield return RunVerification.Capture(report, reportPath, "Blessings-01-title");
             RunServiceChecks.RunAll();
-            report.checks.Add("RunServiceChecks: 512 seeded maps, enemy-template health budgets, weighted distinct blessing rewards, save checksums/backups and recovery safety");
+            report.checks.Add("RunServiceChecks: 512 seeded maps, enemy-template health budgets, weighted distinct blessing rewards, save checksums/backups and recovery safety; permanent-death snapshots discard owned equipment/blessings, preserve surviving items, allow later recruitment and save terminal Lost with an empty party");
             run.StartNewRun(141);
             Require(run.Progress != null && run.Progress.formatVersion == 4 && run.Battle.Allies.Count == 1,
                 "New rules must create an isolated v4 one-person adventure.");

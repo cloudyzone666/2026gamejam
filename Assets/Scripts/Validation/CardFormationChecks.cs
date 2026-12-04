@@ -44,6 +44,9 @@ namespace CardCards.Validation
                 yield return Move(mouse, empty);
                 Require(ReferenceEquals(formation.PinnedCard, pinned) && IsTopCard(formation, pinned),
                     "Click did not keep the same card on top after pointer exit.");
+                if (formation.IsEnemy)
+                    Require(!view.InfoPanel.Tooltip.IsVisible,
+                        "An enemy layer pin must not keep its introduction visible after pointer exit.");
                 yield return Move(mouse, ClickablePoint(hovered));
                 Require(ReferenceEquals(formation.HoveredCard, hovered) && IsTopCard(formation, hovered)
                     && ReferenceEquals(formation.PinnedCard, pinned), "Temporary hover must cover a pinned card without replacing its pin.");
@@ -53,6 +56,9 @@ namespace CardCards.Validation
                 yield return Move(mouse, empty);
                 Require(ReferenceEquals(formation.PinnedCard, hovered) && IsTopCard(formation, hovered),
                     "Clicking another card on the same side did not move that side's pin.");
+                if (formation.IsEnemy)
+                    Require(!view.InfoPanel.Tooltip.IsVisible,
+                        "Clicking another enemy must still dismiss its introduction when the pointer leaves.");
             }
             Require(allies.PinnedCard != null && enemies.PinnedCard != null,
                 "Ally and enemy card pins must coexist independently.");
@@ -65,7 +71,7 @@ namespace CardCards.Validation
                 "A battlefield blank click must clear both formation pins.");
             yield return Move(mouse, empty);
             VerifyDefaultLayers(allies); VerifyDefaultLayers(enemies);
-            checks.Add("Real pointer hover raises either side and restores layers on exit; each side retains one click pin, hover temporarily covers it, another click replaces it, and blank/Escape clears both");
+            checks.Add("Real pointer hover raises either side and restores layers on exit; independent card layer pins retain click selection without retaining enemy introductions; hover temporarily covers a pin, another click replaces it, and blank/Escape clears both");
         }
 
         public static void VerifyVisualOrder(CardFormationLayout formation)

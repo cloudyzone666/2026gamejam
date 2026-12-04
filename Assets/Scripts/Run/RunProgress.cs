@@ -46,9 +46,9 @@ namespace CardCards.Run
 
         public RunPartySnapshot Clone() => JsonUtility.FromJson<RunPartySnapshot>(JsonUtility.ToJson(this));
 
-        public bool TryValidate(out string error)
+        public bool TryValidate(out string error, bool allowEmptyParty = false)
         {
-            if (allies == null || allies.Count < 1 || allies.Count > 4 || backpack == null)
+            if (allies == null || allies.Count < (allowEmptyParty ? 0 : 1) || allies.Count > 4 || backpack == null)
                 return Fail("队伍或背包存档缺失。", out error);
             var unitIds = new HashSet<string>(StringComparer.Ordinal);
             var positions = new HashSet<int>();
@@ -209,7 +209,7 @@ namespace CardCards.Run
             if (!Enum.IsDefined(typeof(RunStage), stage) || randomState == 0 || map == null || seed != map.seed ||
                 completedNodeIds == null || party == null)
                 return Fail("局内状态缺失或随机状态无效。", out error);
-            if (!map.TryValidate(out error) || !party.TryValidate(out error)) return false;
+            if (!map.TryValidate(out error) || !party.TryValidate(out error, stage == RunStage.Lost)) return false;
             if (battleCheckpoint != null && !battleCheckpoint.TryValidate(out error)) return false;
             if (stage == RunStage.Battle && battleCheckpoint == null)
                 return Fail("战斗存档缺少战前整备快照。", out error);
@@ -294,25 +294,31 @@ namespace CardCards.Run
                 return Fail("招募里程碑缺少本战的招募记录。", out error);
 
             int expectedCount = ExpectedPartySize(completed) - (pendingRecruit ? 1 : 0);
-            if (party.allies.Count != expectedCount)
-                return Fail("队伍人数与已完成招募里程碑不符。", out error);
+            if (party.allies.Count > expectedCount)
+                return Fail("队伍人数超出已完成招募里程碑；阵亡只会减少人数。", out error);
             if (stage != RunStage.Battle && stage != RunStage.Lost)
                 foreach (RunAllySnapshot ally in party.allies)
-                    if (ally.health <= 0) return Fail("战斗外必须先让倒下的角色以 1 点生命归队。", out error);
+                    if (ally.health <= 0) return Fail("阵亡角色不能留在战斗外的队伍中。", out error);
 
             if (battleCheckpoint != null && current != null)
             {
                 int checkpointCount = ExpectedPartySize(current.layer);
-                if (battleCheckpoint.allies.Count != checkpointCount)
-                    return Fail("战前队伍人数与该战开始前的招募进度不符。", out error);
+                if (battleCheckpoint.allies.Count > checkpointCount)
+                    return Fail("战前队伍人数超出该战开始前的招募进度。", out error);
                 var checkpointIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (RunAllySnapshot before in battleCheckpoint.allies)
                 {
                     checkpointIds.Add(before.instanceId);
                     bool found = false;
                     foreach (RunAllySnapshot after in party.allies)
-                        if (before.instanceId == after.instanceId && before.definitionId == after.definitionId) found = true;
-                    if (!found) return Fail("原有队员不能在战斗或奖励阶段被删除、替换。", out error);
+                        if (before.instanceId == after.instanceId)
+                        {
+                            if (before.definitionId != after.definitionId)
+                                return Fail("已有角色实例不能替换为其他角色定义。", out error);
+                            found = true;
+                        }
+                    if (!found && (stage == RunStage.Preparation || stage == RunStage.Battle))
+                        return Fail("战前及战斗快照必须保留开战队伍；阵亡在结算后离队。", out error);
                 }
                 // Exactly one new instance may appear when this battle's recruit was claimed.
                 int allowedNewMembers = current.layer + 1 == completed && IsRecruitmentBattle(completed) &&

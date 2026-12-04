@@ -94,8 +94,9 @@ namespace CardCards.Validation
                     !controller.CanBeginAction(BattleActionKind.Flip, out _), "Standby must end that character's skills for this turn.");
                 Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 1 &&
                     controller.Phase == BattlePhase.Reorganizing, "A resting character must not block team reorganization.");
-                Require(controller.TryMoveAlly(actor, 1, out _) && controller.GetLivingOrder(actor) == 2,
-                    "A resting character must remain movable during reorganization.");
+                Require(controller.CanModifyEquipment && !controller.CanReorderAllies &&
+                    !controller.TryMoveAlly(actor, 1, out _) && controller.GetLivingOrder(actor) == 1,
+                    "A resting character may change equipment during reorganization but must retain its battle position.");
                 controller.ExitReorganization();
                 controller.EndPlayerTurn();
                 yield return WaitForEnemy(controller);
@@ -221,14 +222,17 @@ namespace CardCards.Validation
                 controller.SelectAlly(first);
                 Require(controller.BeginAction(BattleActionKind.Reorganize) && controller.ActionPoints == 3,
                     "Reorganization must cost one AP at entry.");
-                Require(controller.TryMoveAlly(first, 3, out _) && controller.ActionPoints == 3,
-                    "Moving inside reorganization must not charge a second time.");
+                Require(controller.CanModifyEquipment && !controller.CanReorderAllies &&
+                    !controller.TryMoveAlly(first, 3, out _) && controller.ActionPoints == 3 &&
+                    controller.GetLivingOrder(first) == 1 && controller.GetLivingOrder(fourth) == 2 &&
+                    controller.GetLivingOrder(second) == 3 && controller.GetLivingOrder(third) == 4,
+                    "Equipment reorganization must reject battle formation changes without spending extra AP or changing order.");
                 Require(!controller.BeginAction(BattleActionKind.Rotate) && controller.Phase == BattlePhase.Reorganizing,
                     "Reorganization must block skill actions until explicit exit.");
                 controller.ExitReorganization();
                 Require(controller.Phase == BattlePhase.PlayerTurn && controller.ActionPoints == 3,
                     "Exiting reorganization must be free.");
-                checks.Add("Insertion-based movement, stable relative order, phase authorization, one-AP reorganization entry, and free exit");
+                checks.Add("Preparation inserts units with stable relative order; ordinary combat and equipment reorganization reject moves atomically; reorganization costs one AP with free exit");
 
                 yield return CheckMovementAfterDeath(controller, temporary, checks);
 
@@ -482,21 +486,21 @@ namespace CardCards.Validation
             controller.SelectAlly(mover);
             Require(controller.CanBeginAction(BattleActionKind.Rotate, out _) &&
                 controller.BeginAction(BattleActionKind.Reorganize) &&
-                controller.TryMoveAlly(mover, 2, out _) && controller.ActionPoints == 2 &&
-                controller.GetLivingOrder(second) == 1 && controller.GetLivingOrder(third) == 2 &&
-                controller.GetLivingOrder(mover) == 3 && controller.GetLivingOrder(dead) == 0 &&
-                !controller.CanReach(mover, enemy),
-                "Reorganization after death must preserve survivors' order and update range without charging per move.");
+                !controller.TryMoveAlly(mover, 2, out _) && controller.ActionPoints == 2 &&
+                controller.GetLivingOrder(mover) == 1 && controller.GetLivingOrder(second) == 2 &&
+                controller.GetLivingOrder(third) == 3 && controller.GetLivingOrder(dead) == 0 &&
+                controller.CanReach(mover, enemy),
+                "Equipment reorganization after death must reject repositioning while preserving survivor ranks, range and AP.");
             Require(!controller.TryMoveAlly(mover, 3, out _) && !controller.TryMoveAlly(dead, 0, out _) &&
-                controller.GetLivingOrder(second) == 1 && controller.GetLivingOrder(third) == 2 &&
-                controller.GetLivingOrder(mover) == 3 && controller.ActionPoints == 2,
+                controller.GetLivingOrder(mover) == 1 && controller.GetLivingOrder(second) == 2 &&
+                controller.GetLivingOrder(third) == 3 && controller.ActionPoints == 2,
                 "Dead-card or out-of-range-index moves must leave the compact formation and AP unchanged.");
             controller.ExitReorganization();
             controller.SelectAlly(mover);
-            Require(!controller.CanBeginAction(BattleActionKind.Rotate, out _) && controller.ActionPoints == 2 &&
+            Require(controller.CanBeginAction(BattleActionKind.Rotate, out _) && controller.ActionPoints == 2 &&
                 controller.Enemies[0].CurrentHealth == 1000 && controller.Enemies[1].CurrentHealth == 1000,
-                "After a reorder moves the actor out of reach, damage actions must stop being available immediately.");
-            checks.Add("Post-death reorder: dead ranks disappear, survivors preserve order, preparation/reorganization update range immediately, and invalid moves are atomic");
+                "Exiting equipment reorganization must restore actions with the unchanged preparation formation and range.");
+            checks.Add("Post-death ranks compact immediately; preparation may reorder survivors and update range, while battle equipment reorganization preserves that order/range and rejects all moves atomically");
             yield break;
         }
 

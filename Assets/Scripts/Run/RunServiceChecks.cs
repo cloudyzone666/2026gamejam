@@ -18,6 +18,7 @@ namespace CardCards.Run
             CheckEncounterBalanceTargets();
             CheckPressureBehavior();
             CheckRewards();
+            CheckPermanentDeaths();
             CheckSaves();
             CheckSaveSafety();
         }
@@ -178,6 +179,100 @@ namespace CardCards.Run
             RunRewardState empty = RunRewardService.Generate(new RunRandom(8), null, weightedPool, 1);
             Require(empty.skillOptions[0] == weightedPool[0].id, "空操作槽未优先提供。");
             Require(recruitment.ChoosingRecruitBlessing && !recruitment.IsComplete, "新角色未选择祝福即可结束奖励。");
+        }
+
+        private static void CheckPermanentDeaths()
+        {
+            string testDirectory = Path.Combine(Path.GetTempPath(), "CardCardsDeaths_" + Guid.NewGuid().ToString("N"));
+            var save = new RunSaveService(testDirectory);
+            EquipmentDefinition equipment = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            SkillDefinition blessing = ScriptableObject.CreateInstance<SkillDefinition>();
+            try
+            {
+                RunProgress loaded = null;
+                equipment.contentId = "fallen_equipment";
+                blessing.contentId = "fallen_blessing";
+                blessing.triggers = new[] { new SkillTriggerDefinition { action = BattleActionKind.Standby } };
+                blessing.effects = new[] { new SkillEffectDefinition() };
+                var fallen = new BattleUnitState(new AllyDefinition { contentId = "fallen" });
+                var survivor = new BattleUnitState(new AllyDefinition { contentId = "survivor" });
+                var units = new List<BattleUnitState> { fallen, survivor };
+                var backpack = new InventoryGridState(5, 3, "死亡检查背包");
+                Require(fallen.EquipmentGrids[0].TryAdd(new EquipmentInstance(equipment, "lost_item"), 0, 0, false, out _), "死亡检查装备无法穿戴。");
+                Require(fallen.TryEquipSkill(blessing, out _), "死亡检查祝福无法装配。");
+                Require(backpack.TryAdd(new EquipmentInstance(equipment, "shared_item"), 0, 0, false, out _), "死亡检查背包无法装入装备。");
+                RunPartySnapshot before = RunController.CaptureParty(units, backpack);
+                fallen.ApplyDamage(fallen.CurrentHealth + fallen.CurrentArmor);
+                fallen.Heal(999);
+                RunPartySnapshot after = RunController.CaptureParty(units, backpack);
+                Require(!fallen.IsAlive && units.Count == 2 && after.allies.Count == 1 &&
+                    after.allies[0].instanceId == survivor.InstanceId && after.allies[0].formationIndex == 0,
+                    "永久死亡快照未移除死者、紧凑站位，或提前删除了动画所需的战斗对象。");
+                Require(after.allies[0].equipment.Count == 0 && string.IsNullOrEmpty(after.allies[0].blessingIds[0]) &&
+                    after.backpack.Count == 1 && after.backpack[0].instanceId == "shared_item" &&
+                    before.allies[0].equipment[0].instanceId == "lost_item" && before.allies[0].blessingIds[0] == blessing.contentId,
+                    "死者的装备或祝福转移给了幸存者/背包，或改写了战前快照。");
+
+                var progress = new RunProgress
+                {
+                    seed = 81, map = RunMapGenerator.Generate(81, 3, 24, 8),
+                    stage = RunStage.Rewards, party = after, battleCheckpoint = before
+                };
+                RunMapNode node = null;
+                for (int i = 0; i < 5; i++)
+                {
+                    node = progress.map.GetAvailableNodes(node == null ? null : node.id)[0];
+                    progress.completedNodeIds.Add(node.id);
+                }
+                progress.currentNodeId = node.id;
+                progress.rewards = new RunRewardState { nodeId = node.id };
+                Require(save.Save(progress, out string error) && save.TryLoad(out loaded, out error) &&
+                    loaded.party.allies.Count == 1 && loaded.party.allies[0].instanceId == survivor.InstanceId,
+                    "伤亡胜利无法保存，或读档复活了死者：" + error);
+                progress.rewards.equipmentResolved = progress.rewards.skillResolved = true;
+                progress.stage = RunStage.Map;
+                Require(save.Save(progress, out error), "伤亡后无法继续地图：" + error);
+
+                for (int i = 5; i < 8; i++)
+                {
+                    node = progress.map.GetAvailableNodes(node.id)[0];
+                    progress.completedNodeIds.Add(node.id);
+                }
+                progress.currentNodeId = node.id;
+                progress.stage = RunStage.Rewards;
+                progress.battleCheckpoint = after.Clone();
+                progress.rewards = new RunRewardState
+                {
+                    nodeId = node.id, recruitRequired = true,
+                    recruitOptions = new List<string> { "recruit", "other_1", "other_2" },
+                    recruitBlessingOptions = new List<string> { "blessing_1", "blessing_2", "blessing_3" }
+                };
+                Require(progress.TryValidate(out error), "伤亡后下一里程碑待招募状态无效：" + error);
+                progress.party.allies.Add(new RunAllySnapshot { definitionId = "recruit", instanceId = "new_recruit", health = 40, formationIndex = 1 });
+                Require(progress.rewards.TryResolveRecruit("recruit", out _) && save.Save(progress, out error) &&
+                    save.TryLoad(out loaded, out error) && loaded.party.allies.Count == 2 && loaded.rewards.ChoosingRecruitBlessing,
+                    "伤亡后招募或招募祝福读档失败：" + error);
+
+                progress.rewards.equipmentResolved = progress.rewards.skillResolved = progress.rewards.recruitBlessingResolved = true;
+                progress.rewards.chosenRecruitBlessingId = "blessing_1";
+                progress.currentNodeId = progress.map.GetAvailableNodes(node.id)[0].id;
+                progress.rewards = null;
+                progress.battleCheckpoint = progress.party.Clone();
+                progress.party.allies.Clear();
+                progress.stage = RunStage.Lost;
+                Require(save.Save(progress, out error) && save.TryLoad(out loaded, out error) &&
+                    loaded.stage == RunStage.Lost && loaded.party.allies.Count == 0 && loaded.party.backpack.Count == 1,
+                    "全灭空队伍终局无法存取，或清除了公共背包：" + error);
+                loaded.stage = RunStage.Preparation;
+                Require(!loaded.TryValidate(out _), "空队伍可以继续战前整备。");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(equipment);
+                UnityEngine.Object.DestroyImmediate(blessing);
+                save.Delete(out _);
+                if (Directory.Exists(testDirectory)) Directory.Delete(testDirectory, false);
+            }
         }
 
         private static void CheckSaves()

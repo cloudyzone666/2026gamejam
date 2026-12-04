@@ -116,6 +116,9 @@ namespace CardCards.Validation
                 yield return WaitForPresentation(view);
                 report.checks.Add("Real enemy-turn banner appears before AI wind-up/damage/intent changes; AI completes once and the next player-turn banner plays");
 
+                yield return VerifyIndividualEnemyFade(run, report, reportPath);
+                completedResults = 0;
+
                 FreshEncounter(run, 109);
                 battle.StartBattle();
                 yield return WaitForPresentation(view);
@@ -226,9 +229,104 @@ namespace CardCards.Validation
         private static void FreshEncounter(RunController run, int seed)
         {
             run.StartNewRun(seed);
+            Require(run.Progress.ChoosingStartingBlessing && run.Progress.startingBlessingOptions.Count > 0 &&
+                run.ClaimSkill(run.Progress.startingBlessingOptions[0], 0),
+                "Could not resolve the mandatory starting blessing before the presentation encounter.");
             List<RunMapNode> nodes = run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId);
             Require(run.Progress.stage == RunStage.Map && nodes.Count > 0 && run.EnterNode(nodes[0].id),
                 "Could not prepare the presentation encounter.");
+        }
+
+        public static IEnumerator VerifyIndividualEnemyFade(RunController run, BattleVerificationReport report, string path)
+        {
+            CharacterCardView defeated = BeginIndividualDeathFixture(run);
+            BattleView view = run.BattleView;
+            Require(run.Battle.Phase == BattlePhase.PlayerTurn && !view.IsTransitionPlaying &&
+                defeated.gameObject.activeSelf && defeated.IsDefeatDissolving && run.Battle.Enemies[1].IsAlive,
+                "An ordinary enemy death disappeared immediately or incorrectly started victory.");
+            Require(!defeated.GetComponent<CanvasGroup>().blocksRaycasts,
+                "The dying enemy still blocks card selection.");
+            float initialAlpha = CardAlpha(defeated);
+            for (int i = 0; i < 3; i++) view.Refresh();
+            Require(Mathf.Approximately(CardAlpha(defeated), initialAlpha),
+                "Refreshing an ordinary death restarted its fade.");
+            yield return new WaitForSecondsRealtime(.22f);
+            Require(CardAlpha(defeated) > 0f && CardAlpha(defeated) < initialAlpha,
+                "The ordinary defeated enemy has no intermediate fade.");
+            run.OpenPauseMenu();
+            float frozenAlpha = CardAlpha(defeated);
+            Vector2 frozenPosition = ((RectTransform)defeated.transform).anchoredPosition;
+            yield return new WaitForSecondsRealtime(.25f);
+            Require(defeated.IsDefeatDissolving && Mathf.Approximately(CardAlpha(defeated), frozenAlpha) &&
+                ((RectTransform)defeated.transform).anchoredPosition == frozenPosition,
+                "Pause did not freeze the individual enemy disappearance.");
+            run.ClosePauseMenu();
+            yield return RunVerification.Capture(report, path, "Presentation-02-individual-monster-dissolve");
+            float deadline = Time.realtimeSinceStartup + 3f;
+            while (defeated.gameObject.activeSelf)
+            {
+                Require(Time.realtimeSinceStartup < deadline, "An ordinary defeated enemy never finished fading.");
+                yield return null;
+            }
+            for (int i = 0; i < 3; i++) view.Refresh();
+            Require(!defeated.gameObject.activeSelf && !defeated.IsDefeatDissolving && run.Battle.Enemies[1].IsAlive,
+                "Refreshing revived the faded enemy or affected its living neighbour.");
+
+            CharacterCardView overlapping = BeginIndividualDeathFixture(run);
+            BattleController battle = run.Battle;
+            BattleUnitState lastEnemy = battle.Enemies[1];
+            CharacterCardView lastCard = null;
+            foreach (CharacterCardView candidate in view.GetComponentsInChildren<CharacterCardView>())
+                if (ReferenceEquals(candidate.Unit, lastEnemy)) { lastCard = candidate; break; }
+            Require(lastCard != null, "No last-enemy card exists for the overlapping victory fixture.");
+            lastEnemy.ApplyDamage(lastEnemy.CurrentArmor + lastEnemy.CurrentHealth - 1);
+            // Fixture setup permits another real action immediately, while the first fade is still playing.
+            battle.Allies[0].ResetTurn();
+            battle.SelectAlly(battle.Allies[0]);
+            Require(battle.BeginAction(BattleActionKind.Standby), "The overlapping victory action could not begin.");
+            if (battle.Phase == BattlePhase.SelectingTarget) battle.SelectTarget(lastEnemy);
+            List<CharacterCardView> retained = Read<List<CharacterCardView>>(view, "resultCards");
+            Require(battle.Phase == BattlePhase.Victory && view.IsResultPresentationPlaying &&
+                overlapping.IsDefeatDissolving && !retained.Contains(overlapping) && retained.Contains(lastCard),
+                "Victory took over the already-fading card or lost the final defeated enemy.");
+            yield return WaitForPresentation(view);
+            Require(!overlapping.gameObject.activeSelf && !lastCard.gameObject.activeSelf &&
+                !overlapping.IsDefeatDissolving && run.View.RewardsVisible,
+                "Overlapping ordinary and victory disappearances did not finish before rewards.");
+
+            CharacterCardView cancelled = BeginIndividualDeathFixture(run);
+            run.StartNewRun(110);
+            yield return null;
+            yield return new WaitForSecondsRealtime(1f);
+            Require(run.Progress.stage == RunStage.Map && run.Progress.ChoosingStartingBlessing && !view.IsTransitionPlaying &&
+                (cancelled == null || !cancelled.gameObject.activeSelf),
+                "An old individual death animation survived replacement by a new adventure.");
+            report.checks.Add("Ordinary enemy death: real action retains the defeated card for a gradual fade while its neighbour survives; repeat refresh does not restart/revive it; pause freezes alpha/position; overlapping final victory drives only the last card and reveals rewards after both disappear; new adventure cancels the old disappearance");
+        }
+
+        private static CharacterCardView BeginIndividualDeathFixture(RunController run)
+        {
+            FreshEncounter(run, 109);
+            BattleController battle = run.Battle;
+            Require(battle.BeginEncounter(new[] { new EnemyDefinition(), new EnemyDefinition() }),
+                "Could not prepare a two-monster death presentation fixture.");
+            Require(battle.TryEquipSkill(battle.Allies[0], run.Chapter.FindSkill("blessing_sharp"), out string blessingError),
+                "Could not equip the authored single-enemy damage blessing in preparation: " + blessingError);
+            StartRuleFixture(battle);
+            BattleUnitState target = battle.Enemies[0];
+            CharacterCardView card = null;
+            foreach (CharacterCardView candidate in run.BattleView.GetComponentsInChildren<CharacterCardView>())
+                if (ReferenceEquals(candidate.Unit, target)) { card = candidate; break; }
+            Require(card != null, "The ordinary death fixture has no visible target card.");
+            target.ApplyDamage(target.CurrentArmor + target.CurrentHealth - 1);
+            battle.SelectAlly(battle.Allies[0]);
+            Require(battle.BeginAction(BattleActionKind.Standby), "The ordinary-death action could not begin.");
+            Require(battle.Phase == BattlePhase.SelectingTarget && battle.PendingTargetRule == EffectTarget.EnemySingle,
+                "The death fixture must use an explicit single-enemy target step.");
+            if (battle.Phase == BattlePhase.SelectingTarget) battle.SelectTarget(target);
+            Require(!target.IsAlive && battle.Phase == BattlePhase.PlayerTurn && battle.Allies[0].HasUsedStandby,
+                "The actual single-enemy standby did not commit and defeat the one-HP ordinary enemy.");
+            return card;
         }
 
         private static IEnumerator VerifyCharacterTooltips(RunController run, BattleVerificationReport report, string path)

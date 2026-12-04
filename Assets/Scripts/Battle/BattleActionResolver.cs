@@ -65,6 +65,15 @@ namespace CardCards.Battle
             }
             SkillDefinition blessing = actor.GetBlessing(action);
             if (blessing != null && blessing.triggers != null)
+            {
+                // A blessing that says "deal damage" defines this operation's damage.
+                // Preserve profession shields/heals, but never silently add a second damage hit.
+                bool replacesDamage = false;
+                foreach (SkillTriggerDefinition trigger in blessing.triggers)
+                    if (trigger != null && trigger.action == action)
+                        foreach (int index in trigger.effectIndices)
+                            replacesDamage |= blessing.effects[index].kind == EffectKind.Damage;
+                if (replacesDamage) plan.Steps.RemoveAll(step => step.Kind == EffectKind.Damage);
                 foreach (SkillTriggerDefinition trigger in blessing.triggers)
                 {
                     if (trigger == null || trigger.action != action) continue;
@@ -82,6 +91,7 @@ namespace CardCards.Battle
                         });
                     }
                 }
+            }
             AssignTargets(plan);
             return plan;
         }

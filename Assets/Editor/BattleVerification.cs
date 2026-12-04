@@ -121,6 +121,17 @@ namespace CardCards.Editor
         [MenuItem("Card Cards/Verification/Build Windows Development Player")]
         public static void BuildWindows()
         {
+            BuildWindowsPlayer(BuildOptions.Development);
+        }
+
+        [MenuItem("Card Cards/Build/Build Windows Release Player")]
+        public static void BuildWindowsRelease()
+        {
+            BuildWindowsPlayer(BuildOptions.None);
+        }
+
+        private static void BuildWindowsPlayer(BuildOptions options)
+        {
             string output = Argument("-battleBuildOutput", "Builds/BookUI/Windows/CardCards.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             BuildReport build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -128,7 +139,7 @@ namespace CardCards.Editor
                 scenes = new[] { ScenePath },
                 locationPathName = output,
                 target = BuildTarget.StandaloneWindows64,
-                options = BuildOptions.Development
+                options = options
             });
             var result = new WindowsBuildReport
             {
@@ -137,6 +148,8 @@ namespace CardCards.Editor
                 output = Path.GetFullPath(output),
                 errors = (int)build.summary.totalErrors,
                 warnings = (int)build.summary.totalWarnings,
+                development = (build.summary.options & BuildOptions.Development) != 0,
+                buildOptions = build.summary.options.ToString(),
                 sizeBytes = build.summary.totalSize.ToString(),
                 durationSeconds = build.summary.totalTime.TotalSeconds,
                 completedUtc = DateTime.UtcNow.ToString("O")
@@ -167,6 +180,8 @@ namespace CardCards.Editor
             public string output;
             public int errors;
             public int warnings;
+            public bool development;
+            public string buildOptions;
             public List<string> messages = new List<string>();
             public string sizeBytes;
             public double durationSeconds;

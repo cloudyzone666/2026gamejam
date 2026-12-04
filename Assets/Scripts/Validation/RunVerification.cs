@@ -1178,7 +1178,7 @@ namespace CardCards.Validation
             Require(!actor.IsRotated && !recipient.IsRotated && battle.ActionPoints == beforeAp - 2,
                 "The action after choosing B targeted the wrong character or spent the wrong AP.");
             RequireActorPage(run, actor, recipient, "second rotation completed");
-            report.checks.Add("Real card/button dispatch: A with shield_2 selects B, applies snapshot shield, keeps SelectedAlly/left page/skill slot/highlight on A, and the next rotation still changes A without reselecting it");
+            report.checks.Add("Real card/button dispatch: A with shield_2 selects B, applies snapshot shield, keeps SelectedAlly/left page/operation blessing hover/highlight on A, and the next rotation still changes A without reselecting it");
 
             yield return PrepareActionFixture(run, 273, report);
             actor = battle.Allies[2];
@@ -1208,7 +1208,7 @@ namespace CardCards.Validation
                 JsonUtility.ToJson(run.CaptureParty()) == beforeCancel &&
                 !ReadField<Image>(FindCharacter(run, actor), "borderImage").enabled,
                 "Cancelling a partial double-target action changed the party, retained an active actor or displayed its recipient as caster.");
-            RequireSkillSlot(run, actor, "cancelled double-ally action");
+            RequireBlessingInspection(run, actor, "cancelled double-ally action");
 
             yield return DispatchCharacter(run, actor, report, "Double-ally regression: reselect A after cancel");
             targets.Clear();
@@ -1311,7 +1311,7 @@ namespace CardCards.Validation
             }
             Require(totalDamage > 0 && ReferenceEquals(run.BattleView.InfoPanel.InspectedAlly, actor),
                 "Saved-config rotation completed without actual damage or lost the caster's information page.");
-            RequireSkillSlot(run, actor, "saved-config melee_3 rotation completed");
+            RequireBlessingInspection(run, actor, "saved-config melee_3 rotation completed");
             report.checks.Add("Real-save reduced UI reproduction: third ally with sword+armor/melee_3 and three survivors; first enemy click waits without damage/AP/form changes, separate skill group may reuse it, duplicate pair target is rejected, final distinct target settles snapshot damage and one rotation/AP spend (real card/button dispatch; no mouse injection)");
         }
 
@@ -1430,21 +1430,29 @@ namespace CardCards.Validation
         {
             Require(ReferenceEquals(run.Battle.SelectedAlly, actor) &&
                 ReferenceEquals(run.BattleView.InfoPanel.InspectedAlly, actor) &&
-                ReadField<Text>(run.BattleView.InfoPanel, "unitNameText").text == actor.Name,
+                !ReadField<Text>(run.BattleView.InfoPanel, "unitNameText").gameObject.activeInHierarchy,
                 operation + ": selected actor and displayed character page differ.");
-            RequireSkillSlot(run, actor, operation);
+            RequireBlessingInspection(run, actor, operation);
             if (run.Battle.Phase == BattlePhase.PlayerTurn)
                 Require(ReadField<Image>(FindCharacter(run, actor), "borderImage").enabled &&
                     !ReadField<Image>(FindCharacter(run, recipient), "borderImage").enabled,
                     operation + ": selection highlight moved from the caster to its recipient.");
         }
 
-        private static void RequireSkillSlot(RunController run, BattleUnitState actor, string operation)
+        private static void RequireBlessingInspection(RunController run, BattleUnitState actor, string operation)
         {
-            Text text = ReadField<Button>(run.View, "equippedSkillButton").GetComponentInChildren<Text>(true);
-            Require(actor.EquippedSkill != null && text != null && text.text.Contains(actor.EquippedSkill.displayName) &&
-                ReferenceEquals(ReadField<BattleUnitState>(run.View, "lastInspected"), actor),
-                operation + ": equipped skill slot does not describe the acting character.");
+            Button oldSlot = ReadField<Button>(run.View, "equippedSkillButton");
+            Require(oldSlot != null && !oldSlot.gameObject.activeSelf,
+                operation + ": redundant lower-left blessing slot is still visible.");
+            Require(actor.EquippedSkill != null && ReferenceEquals(run.BattleView.InfoPanel.InspectedAlly, actor),
+                operation + ": blessing inspection lost the acting character.");
+            run.BattleView.InfoPanel.CloseTooltip();
+            BattleActionKind action = actor.EquippedSkill.triggers[0].action;
+            run.BattleView.InfoPanel.PreviewAction(action, run.View, new Vector2(Screen.width / 2, Screen.height / 2));
+            BookTooltipView tooltip = run.BattleView.InfoPanel.Tooltip;
+            Require(tooltip.IsVisible && ReadField<Text>(tooltip, "bodyText").text.Contains(actor.EquippedSkill.displayName),
+                operation + ": operation hover does not describe the acting character's blessing.");
+            run.BattleView.InfoPanel.CloseTooltip();
         }
 
         private static CharacterCardView FindCharacter(RunController run, BattleUnitState unit)

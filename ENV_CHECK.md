@@ -1,6 +1,59 @@
 # Card_Cards：交付及验证记录
 
-## 当前迭代：2026-12-03 Turn 轮盘与镜反（Editor及Windows自动验证通过）
+## 当前迭代：2026-12-04 第二轮界面与换装（Windows自动回归及正式构建完成）
+
+依据：用户本次十一项试玩反馈。新规则见 `Docs/Plans/2026-12-04-ui-equipment-polish.md`，优先于下方历史生命装备规则。以下均为本次实际执行，时间为北京时间（UTC+8）；未提交或推送。
+
+完成：每只普通敌人独立0.85秒淡出、立即退出存活队列及交互，暂停冻结；最终胜利沿用既有演出且不重复接管此前死卡。人物／操作祝福均显示名称后的括号效果，悬停正文随内容增高。移除右上取消入口，点空白取消角色／目标；整备及整顿仅取消选角，不改变阶段或返还AP。满血换装保持新上限满血，受伤只改上限并夹取；同部位装备直接拖放交换，旧物回来源原格，满背包也可换。隐藏书本人名、背包操作说明、底部战况／消息及其深色底板、中间文字播报；中间行居中放亮色描边行动点及开始战斗／结束回合。
+
+接线：`SampleScene` 沿用既有Canvas、BattleView、BattleInfoPanelView、RunView、网格和卡面Prefab；`ApplyPlaytestLayout` 由局部作者工具与运行时共用。既有隐藏对象和序列化引用保留，不重建场景或要求人工Inspector操作。无新增Package、Prefab、Layer、碰撞或动画事件，无引擎／输入设置变更。实际配置仍为Unity2022.3.62f3c1、URP14.0.12、Input System1.14.2、activeInputHandler=1。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与局部场景接线 | 两次局部刷新成功，退出码0；本轮未运行Editor Play Mode，以下为真实Windows Player证据 | `Logs/UiPolish-Authoring02.log`，入口 `BookUiAuthoring.RefreshPlaytestLayout` |
+| 最终测试包构建 | 15:26:36完成，0错误／0警告；独立Development包只用于验证 | `Logs/UiPolish-DevelopmentBuild03.json`、同名 `.log`；`Builds/UiPolish/Development/` |
+| 最终Windows实际自动回归 | **15:29:09完成51组，运行错误0**；Direct3D11、1280×720，25张截图 | `Logs/UiPolish-Player03.json`、同名 `.log`、`Logs/UiPolish-Player03-Screenshots/` |
+| 换装规则 | 整备／整顿／奖励三阶段；满血增上限、受伤保留与降上限夹取；满背包／跨角色同部位互换、ID与来源格保留、失败及预览无副作用、读档及姿态不补血。执行生产Controller／网格API，拖拽视图预检与模型共用CanTransfer；未用物理鼠标验收拖放手感 | 最终Player03的 `Equipment production API` 检查 |
+| 实际界面输入及说明 | 隔离Input System虚拟鼠标驱动真实Canvas；选角色、开始战斗、翻面、背包及空白点击；验证整备／选目标／普通选角／整顿取消保持资源；按钮、角色与空背包不误取消。三槽和三操作括号效果完整，正文高度与屏幕范围通过；隐藏项及中央控件位置亮色通过 | 最终Player03的 `Playtest UI`、`inputDiagnostics`；截图前缀 `PlaytestUi-01/02/03` |
+| 死亡表现 | 确定单体祝福实际击杀第一只敌人；中间透明度、0血显示、禁止射线、重复刷新不重播、暂停冻结、结束不复活、新冒险取消；第一只尚在淡出时击杀最后一只，胜利仅驱动最后一张并正常进入奖励 | 最终Player03的 `Ordinary enemy death`；`Presentation-02-individual-monster-dissolve-20261204-072826-619.png` |
+| 原规则与整局回归 | 216场配装横截面、432场轮盘对照；三次不转轮盘24战完成（108／114／97回合），三次每个可用我方回合转轮盘24战完成（95／94／88回合），六局观察倒地0；奖励策略改用直接换装，未降低敌人数值或强制胜利 | 最终Player03的 `BALANCE`、`TURN BALANCE`、`FULLRUN SUMMARY`；自动策略不能证明人工平衡 |
+| 最终Windows正式构建 | **15:29:43成功，0错误／0警告**，报告 `development=false`、`buildOptions=None`；正式包关闭Unity右下Development Build标记 | `Logs/UiPolish-WindowsBuild02.json`、同名 `.log`；入口 `Builds/UiPolish/Windows/CardCards.exe` |
+| 正式包启动 | 隐藏启动实际Release，D3D11初始化后存活且无运行异常，隔离存档；15:33记录后只关闭本轮自启进程，保留用户旧程序。仅为启动检查，未在Release重跑完整游戏或物理鼠标 | `Logs/UiPolish-ReleaseBoot.json`、同名 `.log` |
+| 静态与配置保护 | Assets缺失meta0、重复GUID0，C#／Markdown差异空白检查通过，36个Package／ProjectSettings／Settings受保护文件与本轮启动前快照逐字节一致 | `Logs/UiPolish-StaticReview.json`、`Logs/UiPolish-Baseline/protected.json` |
+
+截图来源为真实D3D11测试Player的URP RenderTexture输出，不是可见桌面背缓冲或人工物理鼠标。实际查看了本轮完整人物祝福、操作括号效果、中央控件和怪物中间淡出截图；其余图片已生成但未逐张人工复核。人工仍需确认拖放手感、界面可读性和最终玩法平衡。正式分发保留整个 `Builds/UiPolish/Windows/` 目录；不要把Development目录当最终试玩包。
+
+过程记录：Player01发现空网格因不参与射线而误判空白，已补网格矩形检测；画面发现底部文字隐藏后深色底板残留，已同时隐藏。Player02在已通过UI／装备后因死亡验证采用随机起始祝福而未完成预定攻击；夹具改用生产API装确定单体祝福，Player03完整通过，未因此修改伤害规则。早期Release构建保留为中间记录，最终以WindowsBuild02为准。Unity构建写回的URP序列化另存 `Logs/UiPolish-UniversalRP-build-generated.asset`，原文件已从本轮快照恢复；没有用Git回退已有工作，也未删除初始未跟踪文件。
+
+人工最短验收：打开本轮正式包或SampleScene → 同部位新胸甲直接拖进旧胸甲槽，检查旧物回原格 → 分别在满血和受伤时换生命装备 → 看人物及操作括号效果 → 选目标后点空白 → 一场多敌战斗逐只击杀并暂停观察淡出。技术学习报告：`Docs/UiEquipmentPolish-Learning.md`。
+
+## 历史迭代：2026-12-04 试玩修复（最终Windows自动验证通过）
+
+依据：本次用户提出五项试玩问题及两张背景导入，并明确所有姿态伤害应使用统一角色攻击力，伤害祝福说明的倍率表示该操作总伤害。规则修订见 `Docs/Plans/2026-12-04-playtest-fixes.md`。本节优先于下方历史状态；时间为北京时间（UTC+8）。未提交或推送。
+
+完成：轮盘每个我方回合全队一次、1 AP；攻击固定为角色初始上端攻击与装备之和，不随姿态变化；伤害祝福替换职业基础伤害、保留职业非伤害效果，攻击8的镜刃只造成12。移除左下额外祝福栏，操作悬停显示对应祝福及最终整数数值，去掉射程数值和重复伤害句。敌人头顶区分普攻／重击，显示鼓舞与暗语后的数值，浅色字加深色描边；详情说明基础循环和范围外跳过。近战射程2、祭司4，三Boss分别3／4／4。
+
+接线：`SampleScene` 既有 `Canvas/Background` 和 `RunView` 已绑定森林／汹涌暗泉／骷髅巢穴三张Sprite；第9–16／17–24战使用新图，Boss奖励不提前换图、继续后与读档按阶段刷新。旧 `EquippedSkill` 场景对象保留但隐藏且不注册点击，刷新与作者工具不会重新显示；真实三祝福槽数据和奖励接收保留。没有新增挂载要求，无需人工Inspector绑定。未安装包、更改引擎／输入设置、Layer、碰撞或动画事件。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity导入与接线 | 三背景同步导入为Single Sprite，保存现有场景；两张PNG与用户源图SHA256一致 | `Logs/PlaytestFixes-Authoring.log`、`Logs/MapBackground-authoring.json`、静态报告 |
+| 真实Editor Play Mode | 02:44:09完成47组、运行错误0，Null图形；早于最终意图描边和敌人详情截图检查，最终代码由下方Player02覆盖 | `Logs/PlaytestFixes-PlayMode02.json`、同名 `.log` |
+| 固定攻击与镜刃 | 三基攻、带／不带+5装备、旋转与双向翻面，24种真实Controller组合；8→12、13→19向下取整；单次伤害、无隐藏职业叠伤，预览与结算一致 | 最终Player02的SkillRuleChecks与 `PRODUCTION MIRROR-BLADE HOVER` |
+| 轮盘与敌人 | 连续四回合恢复、同回合拒绝重复、不刷新战斗资源；4096种子×4回合；真实Canvas点击与1.8秒动画／暂停；敌人普攻4→重击8、鼓舞2再暗语×2实际伤害20，后排近战超射程跳过，前排倒下后紧凑进入范围 | `TurnWheelRuleChecks`、最终Player02的checks与分布记录 |
+| 地图与存档 | 1／8／9／16／17／24战背景、8Boss奖励与下一地图；有效快照真实Save／Resume恢复9／17战背景，Image不拦截鼠标 | 最终Player02的背景checks与两张背景截图 |
+| 自动对战与完整冒险 | 216场固定配装横截面、432场不用／首回合转轮盘对照；三次不用轮盘24战通关（108／115／98回合），三次每个可用我方回合转轮盘24战通关（95／96／88回合，分别转95／96／88次），六局观察倒地0。未降低敌人生命或攻击，未强制胜利 | 最终Player02的 `BALANCE`、`TURN BALANCE`、`FULLRUN SUMMARY`；自动策略不代表人工最优解 |
+| 最终Windows构建 | 02:49:47成功，0错误／0警告；输出 `Builds/PlaytestFixes/Windows/CardCards.exe` | `Logs/PlaytestFixes-WindowsBuild02.json`、`Logs/PlaytestFixes-Build02.log` |
+| 最终Windows实际运行 | 02:52:06完成48组、运行错误0，Direct3D11、1280×720、21张截图；重点复核镜刃最终数值、敌人循环／射程详情和暗语浅色意图，并与Player01两新背景画面核对 | `Logs/PlaytestFixes-Player02.json`、同名 `.log`、`Logs/PlaytestFixes-Player02-Screenshots/` |
+| 静态与配置保护 | Assets无缺失meta、无重复GUID；两源图原样导入；37个受保护文件与Unity启动前快照逐字节一致；C#／Markdown差异空白检查通过，保留Unity序列化空字段原格式 | `Logs/PlaytestFixes-StaticReview.json`、`Logs/PlaytestFixes-Baseline/protected.json` |
+
+画面来源为隐藏Windows Player的URP RenderTexture输出，自动UI检查使用真实Canvas射线及点击事件；并非人工物理鼠标试玩或可见窗口背缓冲证明。没有为自动样本额外调整生命／倍率；新伤害语义与近战射程会改变战长、后排威胁，最终平衡、时长及物理操作手感仍需人工试玩。镜反自然领取发生在末战奖励，不代表整局镜反构筑已验证平衡。
+
+中间证据保留：PlayMode01因验证夹具引用未完成的辅助方法而编译失败，已改为直接遍历并由PlayMode02／Player覆盖。首次沙箱内Unity启动未完成初始化，停止该次进程后获准在沙箱外执行；Authoring成功。Build01有一条Null图形环境无法更新探针的警告；最终Build02启用D3D11后0警告。两次构建自动补写的URP序列化另存 `Logs/PlaytestFixes-UniversalRP-build-generated*.asset`，工程文件从启动前快照恢复；没有保留关键项目配置改动。Player01为意图颜色复核前47组版本，最终以Player02为准。
+
+技术学习报告：`Docs/PlaytestFixes-Learning.md`。人工验收：正常打开 `SampleScene` 或最终Windows程序；镜刃悬停应显示攻击8、伤害12，实打扣除12（护盾先抵挡）；轮盘本回合使用后禁用、结束敌方回合后恢复；查看敌人详情的4／8循环与射程；第9／17战及读档后观察新背景。分发需保留整个Windows输出目录。
+
+## 历史迭代：2026-12-03 Turn 轮盘与镜反（Editor及Windows自动验证通过）
 
 依据：用户明确同意 [轮盘与镜反规划案](Docs/Plans/2026-12-03-turn-wheel-and-mirror-design.md) 的全部六项审查清单，并授权执行。以下为本次实际证据，时间采用北京时间（UTC+8）。未提交／推送。
 

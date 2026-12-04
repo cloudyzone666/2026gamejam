@@ -112,7 +112,7 @@ namespace CardCards.Run
                 enemies[i] = new EnemyDefinition
                 {
                     name = names[spawn.archetype], portrait = visualTemplate == null ? null : visualTemplate.portrait,
-                    maxHealth = spawn.maxHealth, maxArmor = 0, attackRange = 7,
+                    maxHealth = spawn.maxHealth, maxArmor = 0, attackRange = AttackRangeFor((EnemyArchetype)spawn.archetype),
                     intentDamage = new[] { spawn.attackDamage }, usePressureBehavior = false,
                     pressure = spawn.pressure, behaviorPreference = (EnemyBehaviorPreference)spawn.behaviorIndex,
                     intentSeed = spawn.intentSeed, archetype = (EnemyArchetype)spawn.archetype,
@@ -123,6 +123,18 @@ namespace CardCards.Run
             }
             return new RunEncounterDefinition { id = node.id + "_encounter", displayName = "林地遭遇 · " + (node.layer + 1),
                 layer = node.layer, variant = node.column, enemies = enemies };
+        }
+
+        private static int AttackRangeFor(EnemyArchetype archetype)
+        {
+            switch (archetype)
+            {
+                case EnemyArchetype.Support:
+                case EnemyArchetype.BossCommander:
+                case EnemyArchetype.BossFinal: return 4;
+                case EnemyArchetype.BossRhythm: return 3;
+                default: return 2;
+            }
         }
     }
 }

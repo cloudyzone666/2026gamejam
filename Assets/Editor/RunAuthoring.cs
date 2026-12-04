@@ -329,7 +329,7 @@ namespace CardCards.EditorTools
             RunController controller = runRoot.GetComponent<RunController>();
             if (controller == null) controller = runRoot.AddComponent<RunController>();
             RunView view = BuildInterface(canvas);
-            RunBackgroundAuthoring.ApplyBackground(canvas);
+            RunBackgroundAuthoring.ApplyBackground(canvas, view);
             Bind(battle, "definition", party);
             Bind(controller, "chapter", chapter);
             Bind(controller, "battle", battle);
@@ -385,6 +385,7 @@ namespace CardCards.EditorTools
             Text message = TextAt("Message", root, "选择路线开始旅程", 744, 689, 790, 42, 14, Paper);
             Backing(message.rectTransform, new Color(.03f, .13f, .10f, .90f));
             Button skill = ButtonAt("EquippedSkill", root, "祝福 · 三操作槽", 105, 645, 170, 58, 14);
+            skill.gameObject.SetActive(false);
 
             RectTransform map = FullPanel("MapPanel", root, Panel);
             Text mapTitle = TextAt("Title", map, "林间歧路 · 路线图", 640, 35, 900, 44, 28, Paper);

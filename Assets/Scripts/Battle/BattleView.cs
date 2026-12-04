@@ -91,6 +91,7 @@ namespace CardCards.Battle
                 return;
             }
             Font font = GetInterfaceFont();
+            ApplyPlaytestLayout();
             EnsureWheelPresentation(font);
             InitializeTransitions(font);
             if (runtimePresentationSettings == null)
@@ -119,12 +120,43 @@ namespace CardCards.Battle
                 rotateButton.onClick.AddListener(HandleRotate);
                 flipButton.onClick.AddListener(HandleFlip);
                 adjustButton.onClick.AddListener(HandleAdjust);
-                cancelButton.onClick.AddListener(HandleCancel);
                 endTurnButton.onClick.AddListener(HandleEndTurn);
                 restartButton.onClick.AddListener(HandleRestart);
                 buttonsBound = true;
             }
             Refresh();
+        }
+
+        /// <summary>Shared by runtime and the local authoring refresh; serialized references remain valid.</summary>
+        public void ApplyPlaytestLayout()
+        {
+            if (cancelButton != null) cancelButton.gameObject.SetActive(false);
+            if (instructionText != null) instructionText.gameObject.SetActive(false);
+            if (selectionText != null) selectionText.gameObject.SetActive(false);
+            if (logText != null) logText.gameObject.SetActive(false);
+            Transform hint = transform.Find("BackpackHint");
+            if (hint != null) hint.gameObject.SetActive(false);
+            Transform unitName = transform.Find("BookInfo/UnitName");
+            if (unitName != null) unitName.gameObject.SetActive(false);
+            if (actionPointText != null)
+            {
+                PlaceMiddleControl(actionPointText.rectTransform, 550f, 170f);
+                actionPointText.fontSize = 18;
+                actionPointText.color = new Color(1f, .96f, .74f, 1f);
+                Outline outline = actionPointText.GetComponent<Outline>();
+                if (outline == null) outline = actionPointText.gameObject.AddComponent<Outline>();
+                outline.effectColor = new Color(.10f, .17f, .17f, .95f);
+                outline.effectDistance = new Vector2(1f, -1f);
+            }
+            if (endTurnButton != null) PlaceMiddleControl((RectTransform)endTurnButton.transform, 730f, 170f);
+        }
+
+        private static void PlaceMiddleControl(RectTransform rect, float x, float width)
+        {
+            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = new Vector2(x, -290f);
+            rect.sizeDelta = new Vector2(width, 28f);
         }
 
         /// <summary>Also used by the book authoring tool; no Inspector binding is required.</summary>
@@ -210,7 +242,7 @@ namespace CardCards.Battle
             {
                 // Capture before Refresh hides the last defeated enemy. Earlier defeated cards stay hidden.
                 foreach (CharacterCardView card in enemyCards.Values)
-                    if (card != null && card.gameObject.activeSelf) resultCards.Add(card);
+                    if (card != null && card.gameObject.activeSelf && !card.IsDefeatDissolving) resultCards.Add(card);
                 preserveVictoryCards = true;
                 enemyFormationWasEnabled = EnemyFormation != null && EnemyFormation.enabled;
                 if (EnemyFormation != null) EnemyFormation.enabled = false;
@@ -275,7 +307,6 @@ namespace CardCards.Battle
             flipButton.interactable = !IsTransitionPlaying && controller.CanBeginAction(BattleActionKind.Flip, out reason);
             adjustButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason));
             SetButtonText(adjustButton, phase == BattlePhase.Reorganizing ? "退出\n0" : "调整\n1");
-            cancelButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.SelectingTarget || (phase == BattlePhase.PlayerTurn && controller.SelectedAlly != null));
             endTurnButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn);
             SetButtonText(endTurnButton, phase == BattlePhase.Preparation ? "开始战斗" : "结束回合");
             resultPanel.SetActive(finished && !SuppressResultPanel && !IsTransitionPlaying);
@@ -315,7 +346,8 @@ namespace CardCards.Battle
             foreach (BattleUnitState unit in units)
             {
                 CharacterCardView card;
-                if (!cards.TryGetValue(unit, out card))
+                bool created = !cards.TryGetValue(unit, out card);
+                if (created)
                 {
                     card = Instantiate(characterCardPrefab, container, false);
                     card.Initialize(this);
@@ -331,6 +363,13 @@ namespace CardCards.Battle
                 // Reward saves reconstruct encounter definitions; a settled victory must not
                 // bring those monsters back after the disappearance or when loading rewards.
                 bool show = unit.IsAlive && (!isEnemy || controller.Phase != BattlePhase.Victory);
+                if (isEnemy && !unit.IsAlive && !created && card.gameObject.activeSelf && !card.IsDefeatDissolving)
+                    card.BeginDefeatDissolve(() => controller == null || !controller.isActiveAndEnabled || controller.IsSuspended);
+                if (isEnemy && card.IsDefeatDissolving)
+                {
+                    card.Refresh(false, false, false, false, 0, 0);
+                    continue;
+                }
                 card.gameObject.SetActive(show);
                 if (!show) continue;
                 int order = controller.GetLivingOrder(unit);
@@ -407,10 +446,17 @@ namespace CardCards.Battle
                 if (runController != null) runController.OpenPauseMenu();
                 return;
             }
-            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment && !IsTransitionPlaying)
+            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsDraggingEquipment && !IsDraggingCard
+                && !controller.IsWheelSpinning && !IsTransitionPlaying)
             {
                 Vector2 position = Mouse.current.position.ReadValue();
-                if (IsEmptyBattlefieldPoint(position)) ClearCardPins();
+                if (IsEmptyBattlefieldPoint(position))
+                {
+                    ClearCardPins();
+                    SelectedEquipment = null;
+                    infoPanel.CloseTooltip();
+                    controller.CancelSelection();
+                }
             }
         }
 
@@ -446,16 +492,23 @@ namespace CardCards.Battle
 
         private bool IsEmptyBattlefieldPoint(Vector2 point)
         {
+            if (runController != null && (runController.IsAtTitle || runController.IsPaused || runController.View != null
+                && (runController.View.MapVisible || runController.View.RewardsVisible || runController.View.RecruitmentVisible))) return false;
             RectTransform canvas = (RectTransform)transform;
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvas, point, null, out Vector2 local)) return false;
-            float fromTop = canvas.rect.yMax - local.y;
-            if (fromTop < 36f || fromTop > 286f) return false;
+            if (!canvas.rect.Contains(local)) return false;
+            // Empty inventory cells deliberately do not block raycasts, but they are still controls.
+            foreach (InventoryGridView grid in GetComponentsInChildren<InventoryGridView>())
+                if (RectTransformUtility.RectangleContainsScreenPoint(grid.Rect, point, null)) return false;
             pointerHits.Clear();
             if (EventSystem.current != null)
                 EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, pointerHits);
             foreach (RaycastResult hit in pointerHits)
                 if (hit.gameObject.GetComponentInParent<CharacterCardView>() != null
-                    || hit.gameObject.GetComponentInParent<Selectable>() != null) return false;
+                    || hit.gameObject.GetComponentInParent<Selectable>() != null
+                    || hit.gameObject.GetComponentInParent<InventoryGridView>() != null
+                    || hit.gameObject.GetComponentInParent<EquipmentItemView>() != null
+                    || hit.gameObject.GetComponentInParent<BookTooltipView>() != null) return false;
             return true;
         }
 
@@ -544,7 +597,7 @@ namespace CardCards.Battle
             return controller != null && characterCardPrefab != null && allyContainer != null && enemyContainer != null
                 && turnText != null && instructionText != null && actionPointText != null
                 && standbyButton != null && rotateButton != null && flipButton != null && adjustButton != null
-                && cancelButton != null && endTurnButton != null && resultPanel != null && resultText != null && restartButton != null
+                && endTurnButton != null && resultPanel != null && resultText != null && restartButton != null
                 && infoPanel != null && backpackGrid != null && dragLayer != null;
         }
 
@@ -569,7 +622,6 @@ namespace CardCards.Battle
             if (controller.Phase == BattlePhase.Reorganizing) controller.ExitReorganization();
             else controller.BeginAction(BattleActionKind.Reorganize);
         }
-        private void HandleCancel() { controller.CancelSelection(); }
         private void HandleEndTurn()
         {
             if (controller.Phase == BattlePhase.Preparation) controller.StartBattle();
@@ -614,7 +666,6 @@ namespace CardCards.Battle
             rotateButton.onClick.RemoveListener(HandleRotate);
             flipButton.onClick.RemoveListener(HandleFlip);
             adjustButton.onClick.RemoveListener(HandleAdjust);
-            cancelButton.onClick.RemoveListener(HandleCancel);
             endTurnButton.onClick.RemoveListener(HandleEndTurn);
             restartButton.onClick.RemoveListener(HandleRestart);
         }

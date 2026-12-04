@@ -36,6 +36,7 @@ namespace CardCards.Battle
         private CanvasGroup sourceGroup;
         private Coroutine rotationRoutine;
         private Coroutine hitRoutine;
+        private Coroutine defeatDissolveRoutine;
         private Color baseColor;
         private int lastHealth;
         private int lastArmor;
@@ -55,9 +56,11 @@ namespace CardCards.Battle
         private bool beforeDissolveRaycasts;
         private bool beforeDissolveInteractable;
         private Outline mirrorStatusOutline;
+        private Outline intentOutline;
 
         public BattleUnitState Unit => unit;
         public bool IsDragging => dragGhost != null;
+        public bool IsDefeatDissolving => defeatDissolveRoutine != null;
 
         public void Initialize(BattleView battleView) { view = battleView; }
 
@@ -132,6 +135,15 @@ namespace CardCards.Battle
                 string description = view != null && view.Controller != null ? view.Controller.DescribeEnemyIntent(unit) : unit.NextIntentDescription;
                 intentText.text = (isActiveEnemy ? "行动中 · " : "") + $"意图：{description}"
                     + (unit.HasVulnerability ? "\n破绽：下次伤害行动 +4" : "");
+                intentText.color = new Color(1f, .94f, .78f, 1f);
+                if (intentOutline == null)
+                {
+                    intentOutline = intentText.GetComponent<Outline>();
+                    if (intentOutline == null) intentOutline = intentText.gameObject.AddComponent<Outline>();
+                    intentOutline.effectColor = new Color(.08f, .09f, .13f, 1f);
+                    intentOutline.effectDistance = new Vector2(1f, -1f);
+                }
+                intentOutline.enabled = true;
                 intentText.resizeTextForBestFit = true;
                 intentText.resizeTextMinSize = 10;
                 intentText.resizeTextMaxSize = 16;
@@ -242,7 +254,7 @@ namespace CardCards.Battle
             lastBack = unit.IsBack;
             lastPoseRotated = unit.IsRotated;
             valuesInitialized = true;
-            if (loss <= 0 || !isActiveAndEnabled) return;
+            if (loss <= 0 || !isActiveAndEnabled || defeatDissolveActive) return;
             StopHitFeedback();
             hitRoutine = StartCoroutine(ShowHitFeedback());
         }
@@ -347,7 +359,40 @@ namespace CardCards.Battle
             if (sourceGroup != null) sourceGroup.alpha = defeatDissolveActive ? 1f - defeatDissolveProgress : 1f;
         }
 
-        /// <summary>The owning BattleView freezes formation layout during the victory disappearance.</summary>
+        /// <summary>Ordinary enemy deaths fade independently while the remaining units keep fighting.</summary>
+        public void BeginDefeatDissolve(System.Func<bool> isPaused)
+        {
+            if (unit == null || !unit.IsEnemy || unit.IsAlive || !isActiveAndEnabled || IsDefeatDissolving) return;
+            CancelDrag();
+            SetDefeatDissolve(0f);
+            if (view != null && view.InfoPanel != null)
+            {
+                view.InfoPanel.HidePreview(this);
+                BookTooltipTarget target = GetComponent<BookTooltipTarget>();
+                if (target != null) view.InfoPanel.HidePreview(target);
+            }
+            defeatDissolveRoutine = StartCoroutine(DissolveAfterDefeat(isPaused));
+        }
+
+        private IEnumerator DissolveAfterDefeat(System.Func<bool> isPaused)
+        {
+            const float duration = 0.85f;
+            float elapsed = 0f;
+            while (elapsed < duration)
+            {
+                if (isPaused == null || !isPaused())
+                {
+                    elapsed = Mathf.Min(duration, elapsed + Time.unscaledDeltaTime);
+                    SetDefeatDissolve(Mathf.SmoothStep(0f, 1f, elapsed / duration));
+                }
+                yield return null;
+            }
+            while (isPaused != null && isPaused()) yield return null;
+            defeatDissolveRoutine = null;
+            gameObject.SetActive(false);
+        }
+
+        /// <summary>The owning BattleView drives this directly for the final victory disappearance.</summary>
         public void SetDefeatDissolve(float progress)
         {
             if (sourceGroup == null) sourceGroup = GetComponent<CanvasGroup>();
@@ -373,6 +418,8 @@ namespace CardCards.Battle
 
         public void ResetDefeatDissolve()
         {
+            if (defeatDissolveRoutine != null) StopCoroutine(defeatDissolveRoutine);
+            defeatDissolveRoutine = null;
             if (!defeatDissolveActive) return;
             defeatDissolveActive = false;
             defeatDissolveProgress = 0f;

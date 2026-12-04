@@ -10,6 +10,9 @@ namespace CardCards.Run
     /// <summary>The map and reward panels consume run state; they never settle battle effects.</summary>
     public sealed class RunView : MonoBehaviour
     {
+        [SerializeField] private Image stageBackground;
+        [SerializeField] private Sprite[] stageBackgrounds = Array.Empty<Sprite>();
+        [SerializeField] private string[] stageNames = Array.Empty<string>();
         [SerializeField] private GameObject mapPanel;
         [SerializeField] private RectTransform mapGraph;
         [SerializeField] private Button nodeTemplate;
@@ -62,6 +65,11 @@ namespace CardCards.Run
         public void Initialize(RunController owner)
         {
             controller = owner;
+            foreach (string name in new[] { "RunHeaderBacking", "MessageBacking" })
+            {
+                Transform backing = transform.Find(name);
+                if (backing != null) backing.gameObject.SetActive(false);
+            }
             Font font = BattleView.GetInterfaceFont();
             foreach (Text label in GetComponentsInChildren<Text>(true))
             {
@@ -109,7 +117,8 @@ namespace CardCards.Run
                 Refresh();
             });
             mapBack.onClick.AddListener(() => { inspectingMap = false; Refresh(); });
-            equippedSkillButton.onClick.AddListener(ShowEquippedSkill);
+            // Retain the serialized object for scene compatibility; blessing details live on operation hover.
+            equippedSkillButton.gameObject.SetActive(false);
             closeDetails.onClick.AddListener(() => detailsPanel.SetActive(false));
             nodeTemplate.gameObject.SetActive(false);
             detailsPanel.SetActive(false);
@@ -130,6 +139,7 @@ namespace CardCards.Run
         public void Refresh()
         {
             if (controller == null) return;
+            RefreshBackground();
             lastResultPresentation = controller.BattleView != null && controller.BattleView.IsResultPresentationPlaying;
             if (controller.Progress == null)
             {
@@ -154,14 +164,15 @@ namespace CardCards.Run
             endingPanel.SetActive(!presentingResult && (progress.stage == RunStage.Won || progress.stage == RunStage.Lost));
             if (presentingResult) detailsPanel.SetActive(false);
             viewMapButton.gameObject.SetActive(!mandatoryBlessing && !recruiting);
-            equippedSkillButton.gameObject.SetActive(!mandatoryBlessing);
-            runHeader.gameObject.SetActive(!mandatoryBlessing);
-            messageText.gameObject.SetActive(!mandatoryBlessing);
+            equippedSkillButton.gameObject.SetActive(false);
+            // Progress remains on the map/reward pages; the book no longer has a status footer.
+            runHeader.gameObject.SetActive(false);
+            messageText.gameObject.SetActive(false);
             viewMapButton.interactable = !controller.Battle.IsPresenting && !recruiting && !startingBlessing && (progress.stage == RunStage.Preparation || progress.stage == RunStage.Rewards);
             Label(viewMapButton).text = progress.stage == RunStage.Rewards
                 ? (arrangingRewards ? "返回奖励" : "整理背包") : "查看地图";
             viewMapButton.transform.SetAsLastSibling();
-            runHeader.text = $"{controller.Chapter.displayName} · 已完成 {progress.completedNodeIds.Count}/{progress.map.battleCount} 战 · 队伍 {controller.Battle.Allies.Count}/4";
+            runHeader.text = $"{MapStageName(CurrentMapStage())} · 已完成 {progress.completedNodeIds.Count}/{progress.map.battleCount} 战 · 队伍 {controller.Battle.Allies.Count}/4";
             messageText.text = controller.LastMessage;
             if (map) DrawMap();
             if (recruiting) RefreshRecruitment();
@@ -173,6 +184,30 @@ namespace CardCards.Run
             RefreshSkillSlot();
         }
 
+        // Map state points at the next stage after a Boss; rewards and battles still use the current node.
+        private int CurrentMapStage()
+        {
+            RunProgress progress = controller.Progress;
+            if (progress == null || progress.map == null) return 0;
+            int length = progress.map.BattlesPerStage;
+            if (length <= 0) return 0;
+            int stages = Mathf.Max(1, progress.map.StageCount);
+            int stage = progress.stage == RunStage.Map ? progress.completedNodeIds.Count / length
+                : controller.CurrentNode == null ? 0 : controller.CurrentNode.layer / length;
+            return Mathf.Clamp(stage, 0, stages - 1);
+        }
+
+        private string MapStageName(int stage) => stageNames != null && stage < stageNames.Length && !string.IsNullOrEmpty(stageNames[stage])
+            ? stageNames[stage] : controller.Chapter.displayName;
+
+        private void RefreshBackground()
+        {
+            if (stageBackground == null || stageBackgrounds == null || stageBackgrounds.Length == 0) return;
+            int stage = Mathf.Clamp(CurrentMapStage(), 0, stageBackgrounds.Length - 1);
+            Sprite sprite = stageBackgrounds[stage];
+            if (sprite != null && stageBackground.sprite != sprite) stageBackground.sprite = sprite;
+        }
+
         private void DrawMap()
         {
             foreach (GameObject old in generatedMap) { old.SetActive(false); Destroy(old); }
@@ -181,11 +216,10 @@ namespace CardCards.Run
             List<RunMapNode> available = progress.map.GetAvailableNodes(progress.currentNodeId);
             int length = progress.map.stageLength > 0 ? progress.map.stageLength : progress.map.battleCount;
             int stages = progress.map.battleCount / length;
-            int stage = progress.stage == RunStage.Map ? Mathf.Min(stages - 1, progress.completedNodeIds.Count / length)
-                : controller.CurrentNode == null ? 0 : controller.CurrentNode.layer / length;
+            int stage = CurrentMapStage();
             int firstLayer = stage * length;
             int lastLayer = firstLayer + length;
-            mapTitle.text = $"{controller.Chapter.displayName} · 第 {stage + 1}/{stages} 张地图";
+            mapTitle.text = $"{MapStageName(stage)} · 第 {stage + 1}/{stages} 张地图";
             mapHint.text = $"种子 {progress.seed}　当前地图第 {firstLayer + 1}～{lastLayer} 战，末战为 Boss\n"
                 + controller.LastMessage;
             mapBack.gameObject.SetActive(progress.stage == RunStage.Preparation);
@@ -472,15 +506,13 @@ namespace CardCards.Run
 
         public void RefreshSkillSlot()
         {
+            equippedSkillButton.gameObject.SetActive(false);
             if (controller == null || controller.BattleView == null) return;
             lastInspected = controller.BattleView.InfoPanel.InspectedAlly;
             lastDefense = lastInspected == null ? 0 : lastInspected.Defense;
             lastSupport = lastInspected == null ? 0 : lastInspected.Support;
             lastHealingCharges = lastInspected == null ? 0 : lastInspected.HealingChargesRemaining;
             lastSkill = lastInspected == null ? null : lastInspected.EquippedSkill;
-            Label(equippedSkillButton).text = lastInspected == null ? "祝福槽 · 请选择角色" : BlessingSummary(lastInspected, false);
-            Label(equippedSkillButton).resizeTextForBestFit = true;
-            Label(equippedSkillButton).resizeTextMinSize = 10;
         }
 
         private static string BlessingSummary(BattleUnitState ally, bool full)

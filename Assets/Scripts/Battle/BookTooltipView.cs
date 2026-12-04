@@ -69,7 +69,9 @@ namespace CardCards.Battle
             if (panel == null || titleText == null || bodyText == null) return;
             titleText.text = title;
             bodyText.text = body;
-            float height = Mathf.Clamp(bodyText.preferredHeight + 56f, 120f, 430f);
+            RectTransform parent = panel.parent as RectTransform;
+            float availableHeight = parent == null ? 430f : Mathf.Max(120f, parent.rect.height - ScreenMargin * 2f);
+            float height = Mathf.Clamp(bodyText.preferredHeight + 56f, 120f, availableHeight);
             panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
             Position(lastPosition);
         }

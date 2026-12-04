@@ -8,6 +8,10 @@ using CardCards.Battle;
 using CardCards.Run;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.InputSystem.Utilities;
 using UnityEngine.UI;
 
 namespace CardCards.Validation
@@ -65,27 +69,226 @@ namespace CardCards.Validation
             Require(run.Chapter.skills.Length == 19, "Mirror must be the nineteenth blessing.");
             yield return TurnWheelRuleChecks.Run(run.Chapter, report);
             CheckDistribution(report);
+            yield return CheckPlaytestUi(run, report, reportPath);
+            yield return BattlePresentationChecks.VerifyIndividualEnemyFade(run, report, reportPath);
             yield return SceneChecks(run, report, reportPath);
             yield return ComparisonSamples(run.Chapter, report);
             yield return FullRunsWithWheel(run, report, reportPath);
-            report.warnings.Add("Wheel comparisons use the same immediate-gain policy as the no-wheel regression; the spin policy always spends its one opportunity at the beginning of turn one. No policy inspects the hidden result before choosing to spin.");
+            report.warnings.Add("Wheel comparisons use the same immediate-gain policy as the no-wheel regression; the sample policy spends the opening-turn use and leaves later legal turns unused. Separate rule and real-UI checks verify the per-player-turn refresh. No policy inspects the hidden result before choosing to spin.");
             report.warnings.Add("Rule fixtures and balance samples skip wheel presentation through TickWheel only; real UI checks separately retain the full animation and pause/resume. These do not replace physical mouse playtesting or human balance evaluation.");
+        }
+
+        private static IEnumerator CheckPlaytestUi(RunController run, BattleVerificationReport report, string reportPath)
+        {
+            run.StartNewRun(141); InvokeBlessing("SelectStartingBlessing", run);
+            Require(run.EnterNode(run.Progress.map.GetAvailableNodes(null)[0].id), "Could not enter the UI playtest fixture.");
+            BattleView view = run.BattleView;
+            BattleController battle = run.Battle;
+            view.CompletePresentationForVerification();
+            BattleUnitState actor = battle.Allies[0];
+            foreach (string id in new[] { "blessing_resolve", "blessing_bastion", "blessing_mirror_reflection" })
+                Require(battle.TryEquipSkill(actor, run.Chapter.FindSkill(id), out _), "Could not equip the full-description UI fixture: " + id);
+            view.Refresh(); run.View.Refresh();
+            yield return null; yield return null;
+            foreach (string field in new[] { "cancelButton", "instructionText" })
+            {
+                Component control = Get<Component>(view, field);
+                Require(control != null && !control.gameObject.activeInHierarchy, "Removed battlefield control is visible: " + field);
+            }
+            foreach (string path in new[] { "BackpackHint", "BookInfo/UnitName" })
+            {
+                Transform control = view.transform.Find(path);
+                Require(control == null || !control.gameObject.activeInHierarchy, "Removed book label is visible: " + path);
+            }
+            foreach (string field in new[] { "runHeader", "messageText" })
+                Require(!Get<Text>(run.View, field).gameObject.activeInHierarchy, "Removed run text reappeared after refresh: " + field);
+            foreach (string path in new[] { "RunHeaderBacking", "MessageBacking" })
+                Require(!run.View.transform.Find(path).gameObject.activeInHierarchy, "Removed status backing remains visible: " + path);
+            Text ap = Get<Text>(view, "actionPointText");
+            Button end = Get<Button>(view, "endTurnButton");
+            Require(ap.gameObject.activeInHierarchy && end.gameObject.activeInHierarchy &&
+                (ap.rectTransform.anchoredPosition - new Vector2(550f, -290f)).sqrMagnitude < 1f &&
+                (((RectTransform)end.transform).anchoredPosition - new Vector2(730f, -290f)).sqrMagnitude < 1f,
+                "AP and end-turn controls are not together in the middle row.");
+            Require(ap.color.r >= .9f && ap.color.g >= .9f && ap.color.b >= .65f && ap.color.a >= .99f,
+                "The middle-row AP text does not use the requested bright color.");
+
+            var module = EventSystem.current.currentInputModule as InputSystemUIInputModule;
+            Require(module != null && module.actionsAsset != null, "Playtest UI checks require the real Input System UI module.");
+            InputActionAsset actions = module.actionsAsset;
+            InputDevice[] previousDevices = actions.devices.HasValue ? actions.devices.Value.ToArray() : null;
+            InputSettings previousSettings = InputSystem.settings;
+            InputSettings settings = UnityEngine.Object.Instantiate(previousSettings);
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+#if UNITY_EDITOR
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+#endif
+            Mouse previousMouse = Mouse.current;
+            Keyboard previousKeyboard = Keyboard.current;
+            Mouse mouse = null;
+            Keyboard keyboard = null;
+            var suspendedDevices = new List<InputDevice>();
+            try
+            {
+                InputSystem.settings = settings;
+                foreach (InputDevice device in InputSystem.devices)
+                {
+                    if (!(device is Mouse) && !(device is Keyboard) || !device.enabled) continue;
+                    suspendedDevices.Add(device); InputSystem.DisableDevice(device);
+                }
+                mouse = InputSystem.AddDevice<Mouse>("PlaytestUiMouse");
+                keyboard = InputSystem.AddDevice<Keyboard>("PlaytestUiKeyboard");
+                actions.devices = new InputDevice[] { mouse, keyboard };
+                mouse.MakeCurrent(); keyboard.MakeCurrent();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return MovePlaytestPointer(mouse, Vector2.zero);
+                CharacterCardView card = null;
+                foreach (CharacterCardView candidate in view.GetComponentsInChildren<CharacterCardView>())
+                    if (ReferenceEquals(candidate.Unit, actor)) { card = candidate; break; }
+                Require(card != null, "Playtest UI fixture has no visible ally card.");
+                yield return MovePlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card));
+                Require(view.InfoPanel.HasCharacterTooltip, "Real card hover did not open the character description.");
+                Text body = Get<Text>(view.InfoPanel.Tooltip, "bodyText");
+                foreach (SkillDefinition blessing in actor.Blessings)
+                    Require(body.text.Contains(blessing.displayName + "（" + blessing.description + "）"),
+                        "Character hover omitted a blessing's parenthesized effect: " + blessing.displayName);
+                RequirePlaytestTooltipFits(view.InfoPanel.Tooltip);
+                yield return RunVerification.Capture(report, reportPath, "PlaytestUi-01-full-character-blessings");
+                var operations = new[] { BattleActionKind.Standby, BattleActionKind.Rotate, BattleActionKind.Flip };
+                var fields = new[] { "standbyButton", "rotateButton", "flipButton" };
+                for (int index = 0; index < operations.Length; index++)
+                {
+                    view.InfoPanel.CloseTooltip();
+                    Button button = Get<Button>(view, fields[index]);
+                    yield return MovePlaytestPointer(mouse, PlaytestCenter((RectTransform)button.transform));
+                    SkillDefinition blessing = actor.GetBlessing(operations[index]);
+                    Require(view.InfoPanel.Tooltip.IsVisible && body.text.Contains(blessing.displayName + "（" + blessing.description + "）"),
+                        "Real operation hover omitted its parenthesized blessing effect: " + fields[index]);
+                    RequirePlaytestTooltipFits(view.InfoPanel.Tooltip);
+                }
+                yield return RunVerification.Capture(report, reportPath, "PlaytestUi-02-operation-effect");
+                view.InfoPanel.CloseTooltip();
+                Require(battle.TryEquipSkill(actor, run.Chapter.FindSkill("blessing_mirror_blade"), out _),
+                    "Could not prepare the cancellable flip target selection.");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card), report, "Preparation select ally");
+                Require(ReferenceEquals(battle.SelectedAlly, actor), "Preparation did not select the actor.");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.BattlefieldEmptyPoint(view), report, "Preparation blank cancels actor");
+                Require(battle.SelectedAlly == null && battle.Phase == BattlePhase.Preparation,
+                    "Preparation blank cancellation retained the actor or started battle.");
+                yield return ClickPlaytestPointer(mouse, PlaytestCenter((RectTransform)end.transform), report, "Start battle");
+                view.CompletePresentationForVerification();
+                yield return null; yield return null;
+                Require(battle.Phase == BattlePhase.PlayerTurn, "The real middle-row start button did not start battle.");
+                yield return MovePlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card));
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card), report, "Select ally without blank cancellation");
+                Require(ReferenceEquals(battle.SelectedAlly, actor), "Clicking the real ally card lost the selected actor.");
+                Vector2 backpack = PlaytestCenter(view.BackpackGrid.Rect);
+                Require(!(bool)typeof(BattleView).GetMethod("IsEmptyBattlefieldPoint", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(view, new object[] { backpack }), "The backpack was classified as empty battlefield.");
+                string resources = PlaytestResources(run);
+                yield return ClickPlaytestPointer(mouse, backpack, report, "Backpack preserves actor selection");
+                Require(ReferenceEquals(battle.SelectedAlly, actor) && battle.Phase == BattlePhase.PlayerTurn,
+                    "Clicking the backpack incorrectly cancelled the actor selection.");
+                Button flip = Get<Button>(view, "flipButton");
+                yield return ClickPlaytestPointer(mouse, PlaytestCenter((RectTransform)flip.transform), report, "Flip button preserves actor and opens target selection");
+                Require(battle.Phase == BattlePhase.SelectingTarget && ReferenceEquals(battle.SelectedAlly, actor),
+                    "The real operation button was cancelled before target selection.");
+                Require(resources == PlaytestResources(run), "Opening target selection spent resources before confirmation.");
+                yield return ClickPlaytestPointer(mouse, backpack, report, "Backpack preserves pending target selection");
+                Require(battle.Phase == BattlePhase.SelectingTarget && ReferenceEquals(battle.SelectedAlly, actor),
+                    "Clicking the backpack incorrectly cancelled a pending action.");
+                Vector2 empty = CardFormationChecks.BattlefieldEmptyPoint(view);
+                Require((bool)typeof(BattleView).GetMethod("IsEmptyBattlefieldPoint", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(view, new object[] { empty }), "The fixture's battlefield blank point is covered by a control.");
+                yield return ClickPlaytestPointer(mouse, empty, report, "Blank battlefield cancels pending action");
+                Require(battle.Phase == BattlePhase.PlayerTurn && battle.SelectedAlly == null && resources == PlaytestResources(run),
+                    "A real blank click did not cancel the pending action for free.");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card), report, "Reselect actor");
+                Require(ReferenceEquals(battle.SelectedAlly, actor), "Could not reselect the actor for a simple cancellation.");
+                yield return ClickPlaytestPointer(mouse, empty, report, "Blank battlefield clears actor selection");
+                Require(battle.SelectedAlly == null && resources == PlaytestResources(run), "Blank cancellation spent resources or retained the actor.");
+                yield return RunVerification.Capture(report, reportPath, "PlaytestUi-03-middle-controls-and-cancel");
+                yield return ClickPlaytestPointer(mouse, CardFormationChecks.ClickablePoint(card), report, "Reorganization select ally");
+                yield return ClickPlaytestPointer(mouse, PlaytestCenter((RectTransform)Get<Button>(view, "adjustButton").transform), report, "Enter reorganization");
+                Require(battle.Phase == BattlePhase.Reorganizing, "Could not enter reorganization for blank cancellation.");
+                resources = PlaytestResources(run);
+                yield return ClickPlaytestPointer(mouse, empty, report, "Reorganization blank cancels actor only");
+                Require(battle.SelectedAlly == null && battle.Phase == BattlePhase.Reorganizing && resources == PlaytestResources(run),
+                    "Reorganization blank cancellation changed its phase or resources.");
+                report.checks.Add("Playtest UI: obsolete battlefield/book/run labels hidden after refresh; bright AP and end-turn together in middle row; actual card/action hover includes every blessing effect in parentheses with unclipped body; isolated Input System mouse and real Canvas button/card/backpack clicks preserve selection, while battlefield blank clicks clear actor/pending action without HP/shield/AP/form/operation/healing/wheel changes");
+            }
+            finally
+            {
+                view.InfoPanel.CloseTooltip();
+                actions.devices = previousDevices;
+                if (mouse != null && mouse.added) InputSystem.RemoveDevice(mouse);
+                if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
+                foreach (InputDevice device in suspendedDevices) if (device.added) InputSystem.EnableDevice(device);
+                if (previousMouse != null && previousMouse.added) previousMouse.MakeCurrent();
+                if (previousKeyboard != null && previousKeyboard.added) previousKeyboard.MakeCurrent();
+                InputSystem.settings = previousSettings;
+                UnityEngine.Object.Destroy(settings);
+            }
+        }
+
+        private static void RequirePlaytestTooltipFits(BookTooltipView tooltip)
+        {
+            Canvas.ForceUpdateCanvases();
+            Text body = Get<Text>(tooltip, "bodyText");
+            Require(body.preferredHeight <= body.rectTransform.rect.height + 1f, "The full blessing description is vertically clipped.");
+            Require(tooltip.TryGetScreenRect(out Rect rect) && rect.xMin >= -1f && rect.yMin >= -1f &&
+                rect.xMax <= Screen.width + 1f && rect.yMax <= Screen.height + 1f, "The expanded blessing tooltip extends off screen.");
+        }
+
+        private static Vector2 PlaytestCenter(RectTransform rect) => RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+        private static IEnumerator MovePlaytestPointer(Mouse mouse, Vector2 point)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null; yield return null;
+        }
+
+        private static IEnumerator ClickPlaytestPointer(Mouse mouse, Vector2 point, BattleVerificationReport report, string operation)
+        {
+            yield return MovePlaytestPointer(mouse, point);
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
+            report.inputDiagnostics.Add("Playtest Input System mouse: " + operation + "; point=" + point +
+                "; top=" + (hits.Count == 0 ? "none" : hits[0].gameObject.name) + "; OS pointer injected=false");
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
+            yield return null; yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null; yield return null;
+        }
+
+        private static string PlaytestResources(RunController run)
+        {
+            BattleController battle = run.Battle;
+            string value = JsonUtility.ToJson(run.CaptureParty()) + "|" + battle.ActionPoints + ":" + battle.TurnNumber + ":" + battle.WheelUsed;
+            foreach (BattleUnitState unit in battle.Allies)
+                value += "|" + unit.CurrentArmor + ":" + unit.HasUsedStandby + ":" + unit.HasUsedRotation + ":" + unit.HasUsedFlip +
+                    ":" + unit.HasChangedFormThisTurn + ":" + unit.HealingChargesRemaining + ":" + unit.MirrorReflectionLimit;
+            foreach (BattleUnitState enemy in battle.Enemies)
+                value += "|" + enemy.CurrentHealth + ":" + enemy.CurrentArmor + ":" + enemy.NextIntentKind + ":" + enemy.NextIntentAmount;
+            return value;
         }
 
         private static void CheckDistribution(BattleVerificationReport report)
         {
-            var counts = new int[4];
-            for (int seed = 0; seed < 4096; seed++)
+            for (int turn = 1; turn <= 4; turn++)
             {
-                uint state = BattleWheelRules.CreateRandomState(seed, "distribution-node");
-                uint repeat = BattleWheelRules.CreateRandomState(seed, "distribution-node");
-                BattleWheelResult result = BattleWheelRules.NextResult(ref state);
-                Require(result == BattleWheelRules.NextResult(ref repeat), "Stable wheel result changed.");
-                counts[(int)result]++;
+                var counts = new int[4];
+                for (int seed = 0; seed < 4096; seed++)
+                {
+                    uint state = BattleWheelRules.CreateRandomState(seed, "distribution-node", turn);
+                    uint repeat = BattleWheelRules.CreateRandomState(seed, "distribution-node", turn);
+                    BattleWheelResult result = BattleWheelRules.NextResult(ref state);
+                    Require(result == BattleWheelRules.NextResult(ref repeat), "Stable per-turn wheel result changed.");
+                    counts[(int)result]++;
+                }
+                foreach (int count in counts) Require(count > 819 && count < 1229, "Seeded outcome distribution is unexpectedly biased.");
+                report.textSnapshot.Add("WHEEL DISTRIBUTION turn=" + turn + " HalfCut/FormationTurn/DarkWhisper/ReverseIntent=" + string.Join("/", counts));
             }
-            foreach (int count in counts) Require(count > 819 && count < 1229, "Seeded outcome distribution is unexpectedly biased.");
-            report.checks.Add("4096 deterministic seed samples: four outcomes reproducible and each within 20-30%; visual animation never draws random values");
-            report.textSnapshot.Add("WHEEL DISTRIBUTION HalfCut/FormationTurn/DarkWhisper/ReverseIntent=" + string.Join("/", counts));
+            report.checks.Add("4096 seeds across four turns (16384 samples): per-turn outcomes reproducible and each within 20-30%; visual animation never draws random values");
         }
 
         private static IEnumerator SceneChecks(RunController run, BattleVerificationReport report, string reportPath)
@@ -140,6 +343,30 @@ namespace CardCards.Validation
                     Require(battle.DarkWhisperActive && battle.EffectiveEnemyDamage(battle.Enemies[0]) == battle.Enemies[0].NextIntentDamage * 2,
                         "Dark whisper effective preview missing.");
                 }
+                battle.EndPlayerTurn();
+                deadline = Time.realtimeSinceStartup + 15f;
+                while (battle.Phase == BattlePhase.EnemyTurn)
+                {
+                    run.BattleView.CompletePresentationForVerification();
+                    Require(Time.realtimeSinceStartup < deadline, "Scene enemy turn did not reach the next wheel use.");
+                    yield return null;
+                }
+                run.BattleView.CompletePresentationForVerification();
+                yield return null;
+                Require(battle.Phase == BattlePhase.PlayerTurn && battle.TurnNumber == 2 &&
+                    !battle.WheelUsed && battle.CanSpinWheel(out _) && spin.interactable,
+                    "The real wheel button did not refresh at the next player turn.");
+                uint nextState = BattleWheelRules.CreateRandomState(seed, node.id, battle.TurnNumber);
+                BattleWheelResult nextResult = BattleWheelRules.NextResult(ref nextState);
+                ap = battle.ActionPoints;
+                yield return (IEnumerator)InvokeBlessing("DispatchUiButton", spin, report, "Second-turn spin " + wanted);
+                Require(battle.IsWheelSpinning && battle.WheelResult == nextResult && battle.ActionPoints == ap - 1,
+                    "Second-turn real click did not use the deterministic turn result and one AP.");
+                deadline = Time.realtimeSinceStartup + 10f;
+                while (battle.IsWheelSpinning)
+                { Require(Time.realtimeSinceStartup < deadline, "Second-turn real wheel did not settle."); yield return null; }
+                Require(!battle.CanSpinWheel(out _) && rewardRandom == run.Progress.randomState,
+                    "Second-turn wheel allowed a duplicate or changed reward randomness.");
                 Require(run.SaveAndReturnToTitle() && run.ContinueRun(), "Wheel checkpoint reload failed.");
                 Require(run.Progress.stage == RunStage.Preparation && !run.Battle.WheelUsed && !run.Battle.IsWheelSpinning,
                     "Resume did not restore preparation or retained a stale wheel callback.");
@@ -147,7 +374,7 @@ namespace CardCards.Validation
                 Require(run.Battle.BeginWheelSpin() && run.Battle.WheelResult == wanted, "Reload rerolled the same encounter.");
                 Require(run.SaveAndReturnToTitle() && run.ContinueRun(), "Mid-spin save/return failed.");
                 Require(!run.Battle.IsWheelSpinning && run.Progress.stage == RunStage.Preparation, "Mid-spin exit kept a pending result.");
-                report.checks.Add("Production wheel " + wanted + ": real Canvas raycast/click, 1 AP once, full settle, same result on checkpoint reload, pending spin safely cancelled on title exit");
+                report.checks.Add("Production wheel " + wanted + ": real Canvas raycast/click, 1 AP once per player turn, actual enemy-turn refresh and second-turn click, deterministic turn result with unchanged reward random state, full settle, opening result restored on checkpoint reload, pending spin safely cancelled on title exit");
             }
 
             run.StartNewRun(141); InvokeBlessing("SelectStartingBlessing", run);
@@ -223,7 +450,7 @@ namespace CardCards.Validation
                             }
                             report.textSnapshot.Add($"TURN BALANCE SUMMARY seed={seed} tier={tier} policy={policy} wins={wins}/24 turns={turns} deaths={deaths} outcomes={string.Join("/", outcomes)}");
                         }
-                report.checks.Add("432 paired unchanged-content encounter samples: 3 seeds x 3 loadouts x 24 battles x no-wheel/random-turn-one policies; wins/losses, turn counts, deaths, net health and actual outcomes recorded");
+                report.checks.Add("432 paired encounters using current role-specific ranges: 3 seeds x 3 loadouts x 24 battles x no-wheel/random-turn-one policies; wins/losses, turn counts, deaths, net health and actual outcomes recorded");
             }
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }
@@ -238,7 +465,7 @@ namespace CardCards.Validation
                 foreach (int seed in new[] { 141, 271, 811 })
                 {
                     run.StartNewRun(seed); InvokeBlessing("SelectStartingBlessing", run);
-                    int fights = 0, totalTurns = 0, casualties = 0, reflections = 0;
+                    int fights = 0, totalTurns = 0, casualties = 0, reflections = 0, spins = 0;
                     while (run.Progress.stage == RunStage.Map && fights < 24)
                     {
                         List<RunMapNode> choices = run.Progress.map.GetAvailableNodes(run.Progress.currentNodeId);
@@ -253,9 +480,21 @@ namespace CardCards.Validation
                             capturedFullFormation = true;
                         }
                         Require(run.Battle.BeginWheelSpin(), "Real full-run first-turn spin refused.");
+                        spins++;
                         BattleWheelResult outcome = run.Battle.WheelResult; TickWheel(run.Battle);
                         var mirror = new MirrorLogObserver(run.Battle);
-                        Action complete = () => { mirror.Observe(); run.BattleView.CompletePresentationForVerification(); };
+                        Action complete = () =>
+                        {
+                            mirror.Observe();
+                            run.BattleView.CompletePresentationForVerification();
+                            if (run.Battle.CanSpinWheel(out _))
+                            {
+                                Require(run.Battle.BeginWheelSpin(), "Per-turn full-run wheel use refused.");
+                                spins++;
+                                TickWheel(run.Battle);
+                                run.BattleView.CompletePresentationForVerification();
+                            }
+                        };
                         yield return (IEnumerator)InvokeBlessing("AutomatedBattle", run.Battle, null, complete);
                         mirror.Observe(); reflections += mirror.Count;
                         totalTurns += run.Battle.TurnNumber;
@@ -296,9 +535,9 @@ namespace CardCards.Validation
                             Require(before == JsonUtility.ToJson(run.CaptureParty()), "Wheel run party changed on save/reload.");
                         }
                     }
-                    report.textSnapshot.Add($"TURN FULLRUN SUMMARY seed={seed} completed={fights} stage={run.Progress.stage} totalTurns={totalTurns} observedDeaths={casualties} mirrorReflections={reflections}");
+                    report.textSnapshot.Add($"TURN FULLRUN SUMMARY seed={seed} completed={fights} stage={run.Progress.stage} totalTurns={totalTurns} spins={spins} observedDeaths={casualties} mirrorReflections={reflections}");
                 }
-                report.checks.Add("Three additional production adventures with a real random wheel used every fight, unchanged authored enemies/rewards/recovery, recruitment and save/reload; terminal outcomes recorded without forcing wins");
+                report.checks.Add("Three production adventures spending the real random wheel once each available player turn, current enemies/rewards/recovery, recruitment and save/reload; terminal outcomes and spin counts recorded without forcing wins");
                 Require(claimedMirrorReward, "The real adventure samples never exercised a naturally offered mirror reward.");
                 report.warnings.Add("Full wheel adventures use the immediate-gain reward policy except that the first naturally offered mirror is claimed on the front ally to verify actual reward/slot/save integration. Later reward choices remain unchanged; this policy difference must be considered when comparing full-run totals.");
             }

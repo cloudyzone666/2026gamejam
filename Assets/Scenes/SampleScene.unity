@@ -448,7 +448,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &49508263
 RectTransform:
   m_ObjectHideFlags: 0
@@ -592,6 +592,7 @@ GameObject:
   - component: {fileID: 94942818}
   - component: {fileID: 94942819}
   - component: {fileID: 94942820}
+  - component: {fileID: 94942821}
   m_Layer: 5
   m_Name: ActionPoints
   m_TagString: Untagged
@@ -615,8 +616,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 795, y: -18}
-  m_SizeDelta: {x: 150, y: 28}
+  m_AnchoredPosition: {x: 550, y: -290}
+  m_SizeDelta: {x: 170, y: 28}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &94942819
 CanvasRenderer:
@@ -639,7 +640,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.43, g: 0.35, b: 0.25, a: 1}
+  m_Color: {r: 1, g: 0.96, b: 0.74, a: 1}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -648,7 +649,7 @@ MonoBehaviour:
       m_Calls: []
   m_FontData:
     m_Font: {fileID: 10102, guid: 0000000000000000e000000000000000, type: 0}
-    m_FontSize: 15
+    m_FontSize: 18
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
@@ -660,6 +661,21 @@ MonoBehaviour:
     m_VerticalOverflow: 0
     m_LineSpacing: 1
   m_Text: "\u6574\u5907\u4E2D"
+--- !u!114 &94942821
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 94942817}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e19747de3f5aca642ab2be37e372fb86, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_EffectColor: {r: 0.1, g: 0.17, b: 0.17, a: 0.95}
+  m_EffectDistance: {x: 1, y: -1}
+  m_UseGraphicAlpha: 1
 --- !u!1 &122806456
 GameObject:
   m_ObjectHideFlags: 0
@@ -836,7 +852,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &129139610
 RectTransform:
   m_ObjectHideFlags: 0
@@ -1628,7 +1644,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &254016033
 RectTransform:
   m_ObjectHideFlags: 0
@@ -3173,7 +3189,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &387466958
 RectTransform:
   m_ObjectHideFlags: 0
@@ -3703,6 +3719,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4643fb80c2f93b04faff844d656b7e31, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  stageBackground: {fileID: 269320832}
+  stageBackgrounds:
+  - {fileID: 21300000, guid: ffe76a874dd14f739eba968ce69bb945, type: 3}
+  - {fileID: 21300000, guid: 0c7e0b48ee3642c8879cafa5d687ae65, type: 3}
+  - {fileID: 21300000, guid: 8c0f2c8520804880a8372fa52778bb61, type: 3}
+  stageNames:
+  - "\u6797\u95F4\u6B67\u8DEF"
+  - "\u6C79\u6D8C\u6697\u6CC9"
+  - "\u9AB7\u9AC5\u5DE2\u7A74"
   mapPanel: {fileID: 983203810}
   mapGraph: {fileID: 1730670581}
   nodeTemplate: {fileID: 1087118844}
@@ -4191,7 +4216,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &511892829
 RectTransform:
   m_ObjectHideFlags: 0
@@ -7357,7 +7382,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &1075438166
 RectTransform:
   m_ObjectHideFlags: 0
@@ -9507,8 +9532,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 1138, y: -18}
-  m_SizeDelta: {x: 184, y: 28}
+  m_AnchoredPosition: {x: 730, y: -290}
+  m_SizeDelta: {x: 170, y: 28}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1358284354
 MonoBehaviour:
@@ -10691,7 +10716,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &1624254443
 RectTransform:
   m_ObjectHideFlags: 0
@@ -11093,7 +11118,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &1669200725
 RectTransform:
   m_ObjectHideFlags: 0
@@ -12953,7 +12978,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &1973062093
 RectTransform:
   m_ObjectHideFlags: 0

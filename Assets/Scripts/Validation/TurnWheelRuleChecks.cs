@@ -22,8 +22,11 @@ namespace CardCards.Validation
             try
             {
                 CheckContent(chapter, report.checks);
+                CheckEquipmentRules(battle, report.checks);
                 CheckAuthoredRewardPool(chapter, report);
                 CheckLifecycle(battle, report.checks);
+                yield return CheckTurnRefresh(battle, report.checks);
+                yield return CheckEnemyPreviewsAndRange(battle, report.checks);
                 CheckHalfCut(battle, report.checks);
                 CheckFormation(battle, report.checks);
                 yield return CheckDarkWhisper(battle, report.checks);
@@ -66,6 +69,102 @@ namespace CardCards.Validation
             }
             finally { UnityEngine.Object.DestroyImmediate(invalid); }
             checks.Add("Turn content: forest_turn_v1, nineteen valid blessings, highest-tier Flip/Self 150% shield + mirror cap 12; illegal mirror authoring rejected");
+        }
+
+        private static void CheckEquipmentRules(BattleController battle, List<string> checks)
+        {
+            var low = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            var high = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            var filler = ScriptableObject.CreateInstance<EquipmentDefinition>();
+            low.displayName = "Equipment check low chest"; low.kind = EquipmentSlotKind.Worn; low.health = 20;
+            high.displayName = "Equipment check high chest"; high.kind = EquipmentSlotKind.Worn; high.health = 40;
+            high.rarity = EquipmentRarity.Rare;
+            filler.displayName = "Equipment check filler"; filler.kind = EquipmentSlotKind.Accessory;
+            try
+            {
+                // The same player rule applies in preparation, paid reorganization and rewards.
+                for (int phase = 0; phase < 3; phase++)
+                {
+                    BattleUnitState actor = Actor("Equipment owner");
+                    BattleUnitState recipient = Actor("Equipment recipient");
+                    Restore(battle, new[] { actor, recipient }, new[] { Enemy(500) }, false);
+                    if (phase == 1)
+                    {
+                        battle.StartBattle(); battle.SelectAlly(actor);
+                        Require(battle.BeginAction(BattleActionKind.Reorganize), "Could not enter equipment reorganization fixture.");
+                    }
+                    else if (phase == 2)
+                    {
+                        battle.RestoreSettlementPhase(BattlePhase.Victory);
+                        battle.SetExternalEquipmentPermission(true);
+                    }
+                    InventoryGridState bag = battle.Backpack;
+                    InventoryGridState slot = actor.EquipmentGrids[1];
+                    InventoryGridState otherSlot = recipient.EquipmentGrids[1];
+                    var lowItem = new EquipmentInstance(low);
+                    var highItem = new EquipmentInstance(high);
+                    string lowId = lowItem.Id, highId = highItem.Id;
+                    Require(bag.TryAdd(lowItem, 0, 0, false, out _) && bag.TryAdd(highItem, 1, 0, false, out _),
+                        "Could not populate equipment swap fixture.");
+                    actor.GainArmor(3);
+                    Require(battle.TryAutoMoveEquipment(lowItem, bag, actor, out _) &&
+                        actor.CurrentHealth == 120 && actor.MaxHealth == 120 && actor.CurrentArmor == 3,
+                        "A full-health character must remain full after a health-cap increase, without changing shield.");
+
+                    while (bag.Placements.Count < 15)
+                    {
+                        var item = new EquipmentInstance(filler);
+                        Require(bag.TryFindSpace(item, false, out int x, out int y) && bag.TryAdd(item, x, y, false, out _),
+                            "Could not fill backpack swap fixture.");
+                    }
+                    Require(InventoryGridState.CanTransfer(bag, slot, highItem, 0, 0, false, out _) &&
+                        bag.Placements.Count == 15 && lowItem.Grid == slot && highItem.Grid == bag,
+                        "Valid swap preview must not change either item or backpack occupancy.");
+                    Require(battle.TryMoveEquipment(highItem, bag, slot, 0, 0, false, out _) &&
+                        actor.MaxHealth == 140 && actor.CurrentHealth == 140 && actor.CurrentArmor == 3 &&
+                        highItem.Grid == slot && lowItem.Grid == bag && lowItem.X == 1 && lowItem.Y == 0 &&
+                        lowItem.Id == lowId && highItem.Id == highId && bag.Placements.Count == 15 && slot.Placements.Count == 1,
+                        "Dragging into an occupied matching slot must swap into the vacated backpack cell, preserve IDs, and keep full health.");
+                    actor.RestorePersistentState(73, 3, false, false, null);
+                    Require(battle.TryAutoMoveEquipment(lowItem, bag, actor, out _) &&
+                        actor.CurrentHealth == 73 && actor.MaxHealth == 120 && highItem.Grid == bag && highItem.X == 1,
+                        "Automatic replacement must return the previous item and preserve missing health on a lower cap.");
+                    Require(battle.TryAutoMoveEquipment(highItem, bag, actor, out _) &&
+                        actor.CurrentHealth == 73 && actor.MaxHealth == 140 && actor.CurrentArmor == 3,
+                        "Replacing health equipment on an injured character must only increase its maximum.");
+                    Require(!battle.TryMoveEquipment(highItem, slot, actor.EquipmentGrids[0], 0, 0, false, out _) &&
+                        !battle.TryMoveEquipment(lowItem, bag, slot, 1, 0, false, out _) &&
+                        !battle.TryMoveEquipment(highItem, slot, bag, 0, 0, false, out _) &&
+                        highItem.Grid == slot && lowItem.Grid == bag && lowItem.X == 1 &&
+                        bag.Placements.Count == 15 && slot.Placements.Count == 1 && actor.CurrentHealth == 73 && actor.MaxHealth == 140,
+                        "Wrong type, invalid swap coordinates and occupied backpack targets must leave both items and health unchanged.");
+                    Require(battle.TryMoveEquipment(highItem, slot, slot, 0, 0, false, out _) && actor.CurrentHealth == 73,
+                        "Dropping an item back on its own slot must not fill missing health.");
+
+                    Require(battle.TryAutoMoveEquipment(lowItem, bag, recipient, out _) && recipient.CurrentHealth == 120,
+                        "Full recipient fixture did not keep full health on equip.");
+                    Require(battle.TryMoveEquipment(highItem, slot, otherSlot, 0, 0, false, out _) &&
+                        highItem.Grid == otherSlot && lowItem.Grid == slot && bag.Placements.Count == 14 &&
+                        actor.CurrentHealth == 73 && actor.MaxHealth == 120 &&
+                        recipient.CurrentHealth == 140 && recipient.MaxHealth == 140,
+                        "Cross-character matching-slot swaps must return the old item to the source slot and recalculate each owner's prior full-health state.");
+                    recipient.RestorePersistentState(130, 0, false, false, null);
+                    Require(battle.TryMoveEquipment(highItem, otherSlot, slot, 0, 0, false, out _) &&
+                        actor.CurrentHealth == 73 && actor.MaxHealth == 140 &&
+                        recipient.CurrentHealth == 120 && recipient.MaxHealth == 120,
+                        "A lower equipment cap must clamp injured current health without adding health to the other owner.");
+                    recipient.RestorePersistentState(29, 0, false, false, null);
+                    recipient.RecalculateStats(); recipient.Rotate(); recipient.Flip();
+                    Require(recipient.CurrentHealth == 29 && recipient.MaxHealth == 120,
+                        "Save restoration, ordinary recalculation and pose changes must never invoke equipment full-health preservation.");
+                }
+                checks.Add("Equipment production API in preparation/reorganization/rewards: full health follows new cap; injured health preserved or clamped; shields/restore/pose unaffected; full-backpack and cross-owner same-kind swaps retain IDs and return old item to source; rejected moves and preview are atomic");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(low); UnityEngine.Object.DestroyImmediate(high);
+                UnityEngine.Object.DestroyImmediate(filler);
+            }
         }
 
         private static void CheckAuthoredRewardPool(RunChapterDefinition chapter, BattleVerificationReport report)
@@ -126,7 +225,7 @@ namespace CardCards.Validation
             actor.ConsumeHealingCharge();
             Begin(battle, BattleWheelResult.FormationTurn);
             Require(battle.ActionPoints == 0 && battle.Phase == BattlePhase.Resolving && battle.WheelUsed,
-                "Spin must atomically charge the last AP, consume the battle use and lock actions.");
+                "Spin must atomically charge the last AP, consume the turn use and lock actions.");
             Require(!battle.BeginWheelSpin() && !battle.BeginAction(BattleActionKind.Standby),
                 "A second click or actor action escaped the animation lock.");
             battle.EndPlayerTurn();
@@ -186,7 +285,121 @@ namespace CardCards.Validation
             Require(!battle.BeginWheelSpin(), "Victory accepted a wheel spin.");
             battle.RestoreSettlementPhase(BattlePhase.Defeat);
             Require(!battle.BeginWheelSpin(), "Defeat accepted a wheel spin.");
-            checks.Add("Wheel lifecycle: preparation/selection/reorganization/pause/result gates, actor-independent use, 1 AP once, zero-AP free standby, pause/disable resume, cancellation and seeded operation-independent replay");
+            checks.Add("Wheel lifecycle: preparation/selection/reorganization/pause/result gates, actor-independent use, 1 AP once per player turn, zero-AP free standby, pause/disable resume, cancellation and seeded operation-independent replay");
+        }
+
+        private static IEnumerator CheckTurnRefresh(BattleController battle, List<string> checks)
+        {
+            const int turns = 4;
+            int seed = SeedFor(BattleWheelResult.FormationTurn);
+            var expected = new BattleWheelResult[turns];
+            // Replay a full sequence, then skip the opening spin: later turns must keep the
+            // same outcomes and must never read the separate adventure reward random stream.
+            for (int pass = 0; pass < 3; pass++)
+            {
+                BattleUnitState actor = Actor(health: 1000);
+                Restore(battle, new[] { actor }, new[] { Enemy(1000) });
+                battle.ConfigureWheelContext(seed, Node);
+                actor.ConsumeHealingCharge();
+                for (int turn = 1; turn <= turns; turn++)
+                {
+                    Require(battle.TurnNumber == turn && !battle.WheelUsed && !battle.IsWheelSpinning &&
+                        battle.WheelProgress == 0f && string.IsNullOrEmpty(battle.WheelMessage) &&
+                        battle.ActionPoints == battle.MaxActionPoints && battle.CanSpinWheel(out _),
+                        "A new player turn did not restore exactly one wheel use: pass=" + pass + " turn=" + turn);
+                    Require(actor.HealingChargesRemaining == 1, "Refreshing the wheel restored a battle healing charge.");
+                    if (!(pass == 2 && turn == 1))
+                    {
+                        // Once a spin commits, changing context on a later unspent turn is forbidden.
+                        if (turn > 1 && !(pass == 2 && turn == 2))
+                            battle.ConfigureWheelContext(seed + 1, "changed-node");
+                        int before = battle.ActionPoints;
+                        Require(battle.BeginWheelSpin() && battle.ActionPoints == before - 1,
+                            "A refreshed wheel did not spend exactly one AP.");
+                        uint random = BattleWheelRules.CreateRandomState(seed, Node, turn);
+                        Require(battle.WheelResult == BattleWheelRules.NextResult(ref random),
+                            "A player turn reused the opening result instead of its own random stream.");
+                        if (pass == 0) expected[turn - 1] = battle.WheelResult;
+                        else Require(battle.WheelResult == expected[turn - 1],
+                            "Seed/node/turn replay changed after another turn or a skipped opening spin.");
+                        Complete(battle);
+                        Require(!battle.CanSpinWheel(out _) && !battle.BeginWheelSpin() && battle.ActionPoints == before - 1,
+                            "A settled wheel accepted a second use in the same player turn.");
+                    }
+                    if (turn == turns) break;
+                    battle.EndPlayerTurn();
+                    Require(!battle.CanSpinWheel(out _), "Enemy turn accepted a refreshed wheel.");
+                    yield return UntilPlayer(battle);
+                    Require(battle.Phase == BattlePhase.PlayerTurn && !battle.DarkWhisperActive,
+                        "Turn refresh retained a pending enemy-turn wheel effect.");
+                }
+            }
+            checks.Add("Per-turn wheel: four consecutive player turns each restore one 1-AP team use; second use refused, healing charges preserved, dark whisper expires, seed/node/turn replay stable across reload and skipped opening spin, committed context locked across turns");
+        }
+
+        private static IEnumerator CheckEnemyPreviewsAndRange(BattleController battle, List<string> checks)
+        {
+            RunMap map = RunMapGenerator.Generate(141, 3, 24, 8);
+            var observed = new HashSet<EnemyArchetype>();
+            foreach (RunMapNode node in map.nodes)
+                foreach (EnemyDefinition source in RunEncounterGenerator.CreateEncounter(node, null).enemies)
+                {
+                    int expected = source.archetype == EnemyArchetype.Support ||
+                        source.archetype == EnemyArchetype.BossCommander || source.archetype == EnemyArchetype.BossFinal ? 4 :
+                        source.archetype == EnemyArchetype.BossRhythm ? 3 : 2;
+                    Require(source.attackRange == expected, "Generated enemy range differs from its role: " + source.archetype);
+                    observed.Add(source.archetype);
+                }
+            Require(observed.Count == 7, "Range fixture did not cover all seven generated enemy roles.");
+
+            EnemyDefinition striker = Pattern(EnemyArchetype.Striker);
+            striker.heavyDamage = 8;
+            BattleUnitState actor = Actor();
+            Restore(battle, new[] { actor }, new[] { striker });
+            BattleUnitState enemy = battle.Enemies[0];
+            Require(battle.DescribeEnemyIntent(enemy).Contains("普攻前排 4") &&
+                enemy.PatternDescription.Contains("普攻 4 → 重击 8 → 恢复"),
+                "Striker must explain its base 4/8/recover cycle.");
+            int before = actor.CurrentHealth;
+            battle.EndPlayerTurn(); yield return UntilPlayer(battle);
+            Require(actor.CurrentHealth == before - 4 && battle.EffectiveEnemyDamage(enemy) == 8 &&
+                battle.DescribeEnemyIntent(enemy).Contains("重击前排 8"),
+                "Ordinary attack damage or following heavy-attack preview disagreed with the cycle.");
+            actor = Actor();
+            Restore(battle, new[] { actor }, new[] { striker });
+            enemy = battle.Enemies[0];
+            enemy.AdvanceIntent();
+            enemy.Empower(2);
+            Begin(battle, BattleWheelResult.DarkWhisper); Complete(battle);
+            Require(battle.EffectiveEnemyDamage(enemy) == 20 &&
+                battle.DescribeEnemyIntent(enemy).Contains("重击前排 20") &&
+                battle.DescribeEnemyIntent(enemy).Contains("鼓舞 +2") &&
+                battle.DescribeEnemyIntent(enemy).Contains("暗语 ×2"),
+                "Heavy/empower/dark-whisper preview must explain the effective (8+2)*2 damage.");
+            before = actor.CurrentHealth;
+            battle.EndPlayerTurn(); yield return UntilPlayer(battle);
+            Require(actor.CurrentHealth == before - 20 && enemy.NextIntentKind == EnemyIntentKind.Recover &&
+                battle.EffectiveEnemyDamage(enemy) == 0 && !battle.DarkWhisperActive,
+                "Combined preview disagreed with actual damage or the following nonattacking recovery.");
+
+            EnemyDefinition first = Pattern(EnemyArchetype.Striker), second = Pattern(EnemyArchetype.Striker),
+                rear = Pattern(EnemyArchetype.Striker);
+            first.attackRange = second.attackRange = rear.attackRange = 2;
+            actor = Actor();
+            Restore(battle, new[] { actor }, new[] { first, second, rear });
+            Require(battle.CanReach(battle.Enemies[0], actor) && battle.CanReach(battle.Enemies[1], actor) &&
+                !battle.CanReach(battle.Enemies[2], actor) && battle.GetDistance(battle.Enemies[2], actor) == 3,
+                "Role range must use compact one-based formation distance.");
+            before = actor.CurrentHealth;
+            battle.EndPlayerTurn(); yield return UntilPlayer(battle);
+            bool skipped = false;
+            foreach (string log in battle.RecentLogs) if (log.Contains("射程内没有目标")) skipped = true;
+            Require(actor.CurrentHealth == before - 8 && skipped,
+                "An unreachable rear melee enemy attacked the front instead of skipping.");
+            battle.Enemies[0].ApplyDamage(500);
+            Require(battle.GetDistance(battle.Enemies[2], actor) == 2 && battle.CanReach(battle.Enemies[2], actor),
+                "Removing the front enemy did not bring the compacted rear enemy into range.");
+            checks.Add("Enemy previews/range: all seven generated roles use melee 2/support 4/boss 3-4; striker 4/8/recover is visible and actual; empowered dark-whisper heavy previews and deals 20; rear melee skips beyond range then becomes reachable after front death");
         }
 
         private static void CheckHalfCut(BattleController battle, List<string> checks)

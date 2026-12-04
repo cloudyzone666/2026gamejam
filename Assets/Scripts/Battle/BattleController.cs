@@ -29,6 +29,7 @@ namespace CardCards.Battle
         private int wheelSeed = 1;
         private string wheelNodeId = string.Empty;
         private uint wheelRandomState;
+        private bool wheelContextCommitted;
         private float wheelElapsed;
 
         public event Action<BattlePhase> BattleEnded;
@@ -113,7 +114,7 @@ namespace CardCards.Battle
         public void ConfigureWheelContext(int seed, string nodeId)
         {
             // Changing presentation or a run's selection cannot replace a result already committed.
-            if (WheelUsed || IsWheelSpinning) return;
+            if (wheelContextCommitted || IsWheelSpinning) return;
             wheelSeed = seed;
             wheelNodeId = nodeId ?? string.Empty;
         }
@@ -121,7 +122,7 @@ namespace CardCards.Battle
         public bool CanSpinWheel(out string reason)
         {
             if (!CanAct(BattlePhase.PlayerTurn)) return Refuse("当前阶段不能转动轮盘。", out reason);
-            if (WheelUsed) return Refuse("本战轮盘已经使用。", out reason);
+            if (WheelUsed) return Refuse("本回合轮盘已经使用，下个我方回合恢复。", out reason);
             if (ActionPoints < 1) return Refuse("轮盘需要 1 行动点。", out reason);
             if (view != null && (view.IsDraggingEquipment || view.IsDraggingCard))
                 return Refuse("请先结束拖拽。", out reason);
@@ -137,8 +138,9 @@ namespace CardCards.Battle
                 RefreshView();
                 return false;
             }
-            wheelRandomState = BattleWheelRules.CreateRandomState(wheelSeed, wheelNodeId);
+            wheelRandomState = BattleWheelRules.CreateRandomState(wheelSeed, wheelNodeId, TurnNumber);
             WheelResult = BattleWheelRules.NextResult(ref wheelRandomState);
+            wheelContextCommitted = true;
             WheelUsed = true;
             IsWheelSpinning = true;
             wheelElapsed = 0f;
@@ -146,12 +148,12 @@ namespace CardCards.Battle
             ClearPendingAction();
             ActionPoints--;
             WheelMessage = "轮盘转动中……";
-            Log("消耗 1 行动点，转动本战唯一一次轮盘。");
+            Log("消耗 1 行动点，使用本回合的轮盘次数。");
             RefreshView();
             return true;
         }
 
-        // Leaving an encounter cancels pending presentation without refunding this battle's use.
+        // Leaving an encounter cancels pending presentation without refunding this turn's use.
         // OnDisable deliberately does not call this: enabling the component resumes the same spin.
         public void CancelWheel()
         {
@@ -166,7 +168,14 @@ namespace CardCards.Battle
         public void ResetWheel()
         {
             CancelWheel();
+            wheelContextCommitted = false;
+            ResetTurnWheel();
+        }
+
+        private void ResetTurnWheel()
+        {
             WheelUsed = false;
+            wheelElapsed = 0f;
             WheelResult = default;
             WheelMessage = string.Empty;
         }
@@ -345,10 +354,11 @@ namespace CardCards.Battle
         public void CancelSelection()
         {
             if (!CanAct(BattlePhase.SelectingTarget) &&
-                !(CanAct(BattlePhase.PlayerTurn) && SelectedAlly != null)) return;
+                !((CanAct(BattlePhase.PlayerTurn) || CanAct(BattlePhase.Preparation) || CanAct(BattlePhase.Reorganizing))
+                    && SelectedAlly != null)) return;
             SelectedAlly = null;
             ClearPendingAction();
-            Phase = BattlePhase.PlayerTurn;
+            if (Phase == BattlePhase.SelectingTarget) Phase = BattlePhase.PlayerTurn;
             LastMessage = "已取消选择，没有消耗行动点或行动次数。";
             RefreshView();
         }
@@ -688,6 +698,7 @@ namespace CardCards.Battle
                 Log("暗语已到期：敌方回合结束，伤害恢复正常。");
             }
             TurnNumber++;
+            ResetTurnWheel();
             foreach (BattleUnitState ally in allies)
             {
                 ally.ClearArmor();
@@ -790,10 +801,13 @@ namespace CardCards.Battle
         {
             if (!AuthorizeEquipmentGrid(source, out error) || !AuthorizeEquipmentGrid(destination, out error))
                 return OperationFailed(error, out error);
+            bool sourceWasFull = source.Owner != null && source.Owner.CurrentHealth == source.Owner.MaxHealth;
+            bool destinationWasFull = destination.Owner != null && destination.Owner.CurrentHealth == destination.Owner.MaxHealth;
             if (!InventoryGridState.TryTransfer(source, destination, item, x, y, rotated, out error))
                 return OperationFailed(error, out error);
-            source.Owner?.RecalculateStats();
-            if (!ReferenceEquals(source.Owner, destination.Owner)) destination.Owner?.RecalculateStats();
+            source.Owner?.RecalculateAfterEquipmentChange(sourceWasFull);
+            if (!ReferenceEquals(source.Owner, destination.Owner))
+                destination.Owner?.RecalculateAfterEquipmentChange(destinationWasFull);
             Log($"{item.Definition.displayName} 已移至{destination.Name}。");
             PartyChanged?.Invoke();
             RefreshView();
@@ -820,10 +834,9 @@ namespace CardCards.Battle
                 foreach (InventoryGridState destination in recipient.EquipmentGrids)
                 {
                     if (destination.AllowedKind != item.Definition.kind) continue;
-                    if (TryFindDestination(item, destination, out int x, out int y, out bool rotated))
-                        return TryMoveEquipment(item, source, destination, x, y, rotated, out error);
+                    return TryMoveEquipment(item, source, destination, 0, 0, false, out error);
                 }
-                return OperationFailed("对应装备槽没有空位，请先卸下当前装备。", out error);
+                return OperationFailed("没有匹配的装备槽。", out error);
             }
             else if (TryFindDestination(item, Backpack, out int x, out int y, out bool rotated))
             {
@@ -916,19 +929,41 @@ namespace CardCards.Battle
             if (actor == null || actor.IsEnemy || action == BattleActionKind.Reorganize) return string.Empty;
             BattleActionPlan plan = BuildActionPlan(actor, action);
             var parts = new List<string>();
-            foreach (BattleEffectStep step in plan.Steps)
+            SkillDefinition blessing = actor.GetBlessing(action);
+            parts.Add("祝福：" + (blessing == null ? "未装配" : $"{blessing.displayName}（{blessing.description}）"));
+            for (int index = 0; index < plan.Steps.Count; index++)
             {
+                BattleEffectStep step = plan.Steps[index];
                 string target = step.Target == EffectTarget.Self ? "自身" :
-                    step.Target == EffectTarget.AllySingle ? "队友" : step.Target == EffectTarget.AllyAll ? "全队" :
-                    step.Target == EffectTarget.EnemyAll ? "射程内敌全体" : "敌单体";
-                string suffix = step.ApplyVulnerable ? "＋破绽" : step.ExecuteBonus ? $"（生命≤{2 * step.AttackValue}追加{step.AttackValue}）" : string.Empty;
-                if (step.GrantMirrorReflection) suffix += $"＋一次镜反（吸收量返伤，上限{step.ReflectionLimit}）";
+                    step.Target == EffectTarget.AllySingle ? "我方单体" : step.Target == EffectTarget.AllyAll ? "我方全体" :
+                    step.Target == EffectTarget.EnemyAll ? "敌方全体" : "敌方单体";
+                if (step.ExcludeSelf) target += "（自身除外）";
+                int value = step.Value;
+                // Merge adjacent plain effects on the same selection; keep conditions and healing separate.
+                while (CanMergePreviewEffect(step) && index + 1 < plan.Steps.Count)
+                {
+                    BattleEffectStep next = plan.Steps[index + 1];
+                    if (!CanMergePreviewEffect(next) || next.Kind != step.Kind || next.Target != step.Target
+                        || next.TargetIndex != step.TargetIndex || next.ExcludeSelf != step.ExcludeSelf) break;
+                    value += next.Value;
+                    index++;
+                }
+                string suffix = step.ApplyVulnerable ? "，施加破绽（下次伤害行动额外＋4）" :
+                    step.ExecuteBonus ? $"（目标生命≤{2 * step.AttackValue}时额外伤害{step.AttackValue}）" : string.Empty;
+                if (step.GrantMirrorReflection) suffix += $"；下次护盾吸收伤害时等量返伤，最多{step.ReflectionLimit}，一次，下次我方回合到期";
                 if (step.RequiresVulnerable) suffix += "（命中破绽目标时）";
-                if (step.Kind == EffectKind.Heal && actor.HealingChargesRemaining == 0) suffix += "（治疗次数耗尽）";
-                parts.Add($"{target}{EffectName(step.Kind)}{step.Value}{suffix}");
+                if (step.Kind == EffectKind.Heal && step.IsSkill)
+                {
+                    if (actor.HealingChargesRemaining == 0) { value = 0; suffix += "（治疗次数耗尽）"; }
+                    else suffix += $"（本战剩余{actor.HealingChargesRemaining}次，全满不消耗）";
+                }
+                parts.Add($"{target}：{EffectName(step.Kind)}{value}{suffix}");
             }
-            return string.Join("；", parts);
+            return string.Join("\n", parts);
         }
+
+        private static bool CanMergePreviewEffect(BattleEffectStep step) => step.Kind != EffectKind.Heal
+            && !step.ApplyVulnerable && !step.ExecuteBonus && !step.RequiresVulnerable && !step.GrantMirrorReflection;
 
         private void CommitAction()
         {

@@ -137,7 +137,7 @@ namespace CardCards.Battle
             {
                 if (hoveredGrid.IsEquipmentSlot) hoveredX = hoveredY = 0;
                 validPlacement = source.View.Controller.CanModifyEquipment
-                    && hoveredGrid.Grid.CanPlace(item, hoveredX, hoveredY, false, out placementError);
+                    && InventoryGridState.CanTransfer(source.Grid, hoveredGrid.Grid, item, hoveredX, hoveredY, false, out placementError);
                 if (hoveredGrid.Grid.Owner != null && !hoveredGrid.Grid.Owner.IsAlive)
                 {
                     validPlacement = false;

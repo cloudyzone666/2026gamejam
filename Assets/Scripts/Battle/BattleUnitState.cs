@@ -294,13 +294,20 @@ namespace CardCards.Battle
             CurrentHealth = Mathf.Min(CurrentHealth, MaxHealth);
         }
 
+        internal void RecalculateAfterEquipmentChange(bool wasFullHealth)
+        {
+            RecalculateStats();
+            if (wasFullHealth && IsAlive) CurrentHealth = MaxHealth;
+        }
+
         internal int GetAttack(FormDefinition form)
         {
             int bonus = 0;
             foreach (EquipmentInstance item in GetEquippedItems())
                 bonus += item.Definition.attack;
-            int formAttack = Mathf.Max(1, Mathf.FloorToInt(form.initialAttack * form.attackMultiplier));
-            return Mathf.Max(1, formAttack + bonus);
+            // Attack belongs to the character. Changing the card's pose must not change damage.
+            int characterAttack = Mathf.Max(1, Mathf.FloorToInt(FrontTop.initialAttack * FrontTop.attackMultiplier));
+            return Mathf.Max(1, characterAttack + bonus);
         }
 
         internal int GetDefense(FormDefinition form)
@@ -486,6 +493,42 @@ namespace CardCards.Battle
 
         public string DescribeIntent(int attackMultiplier = 1) => IntentDescription(Mathf.Max(1, attackMultiplier));
 
+        public string PatternDescription
+        {
+            get
+            {
+                if (!IsEnemy) return string.Empty;
+                if (UsesPressureBehavior) return "每次行动后重新决定普攻或自盾；当前数值见下一步。";
+                var actions = new List<string>();
+                if (!UsesPattern)
+                {
+                    foreach (int damage in intentDamage) actions.Add("普攻 " + damage);
+                }
+                else
+                {
+                    EnemyIntentKind[] sequence = PatternSequence;
+                    for (int index = 0; index < sequence.Length; index++)
+                    {
+                        switch (sequence[index])
+                        {
+                            case EnemyIntentKind.Attack:
+                                bool heavy = index > 0 && sequence[index - 1] == EnemyIntentKind.Charge ||
+                                    Archetype == EnemyArchetype.Striker && index == 1;
+                                actions.Add((heavy ? "重击 " : "普攻 ") +
+                                    (heavy ? enemyDefinition.heavyDamage : enemyDefinition.attackDamage));
+                                break;
+                            case EnemyIntentKind.Charge: actions.Add("蓄力"); break;
+                            case EnemyIntentKind.Defend: actions.Add("自身护盾 +" + enemyDefinition.shieldValue); break;
+                            case EnemyIntentKind.Protect: actions.Add("保护 +" + enemyDefinition.shieldValue); break;
+                            case EnemyIntentKind.Empower: actions.Add("鼓舞 +" + enemyDefinition.supportBonus); break;
+                            default: actions.Add("恢复"); break;
+                        }
+                    }
+                }
+                return "基础循环：" + string.Join(" → ", actions) + "。\n鼓舞加值和暗语倍伤已计入下一步；恢复不攻击。";
+            }
+        }
+
         private string IntentDescription(int attackMultiplier = 1)
         {
             string phase = phaseTwo ? "阶段二 · " : phaseTwoPending ? "当前意图结算后进入阶段二 · " :
@@ -494,11 +537,17 @@ namespace CardCards.Battle
             {
                 case EnemyIntentKind.Attack:
                     int effectiveDamage = (int)Math.Min(int.MaxValue, (long)NextIntentAmount * attackMultiplier);
-                    return phase + "攻击前排 " + effectiveDamage + (attackMultiplier > 1 ? "（暗语 ×2）" : "") +
+                    bool heavy = UsesPattern && !hasIntentOverride &&
+                        (IsCharging || Archetype == EnemyArchetype.Striker && intentIndex % 3 == 1);
+                    var modifiers = new List<string>();
+                    if (empowerment > 0) modifiers.Add("鼓舞 +" + empowerment);
+                    if (attackMultiplier > 1) modifiers.Add("暗语 ×" + attackMultiplier);
+                    return phase + (heavy ? "重击前排 " : "普攻前排 ") + effectiveDamage +
+                        (modifiers.Count > 0 ? "（" + string.Join("，", modifiers) + "）" : "") +
                         (IsCharging ? $" · 打断 {chargeDamage}/{BreakThreshold}" : "");
                 case EnemyIntentKind.Defend: return phase + $"自身护盾 +{NextIntentAmount}";
                 case EnemyIntentKind.Protect: return phase + $"保护最低血量同伴 · 护盾 +{NextIntentAmount}";
-                case EnemyIntentKind.Empower: return phase + $"强化最高攻击同伴 · 攻击 +{NextIntentAmount}（2次行动）";
+                case EnemyIntentKind.Empower: return phase + $"鼓舞最高攻击同伴（无同伴则自身）· 攻击 +{NextIntentAmount}（2次行动）";
                 case EnemyIntentKind.Charge: return phase + $"蓄力 · 下次重击 {NextIntentAmount} · 生命伤害 {BreakThreshold} 可打断";
                 default: return phase + (chargeInterrupted ? "已被打断 · 恢复" : "恢复 · 反击窗口");
             }
@@ -538,19 +587,9 @@ namespace CardCards.Battle
 
         private int GetStandbyDamage()
         {
-            int total = SumDamage(CurrentForm.standby, Attack);
-            SkillDefinition standby = GetBlessing(BattleActionKind.Standby);
-            if (standby != null)
-                foreach (SkillTriggerDefinition trigger in standby.triggers)
-                {
-                    if (trigger.action != BattleActionKind.Standby) continue;
-                    foreach (int index in trigger.effectIndices)
-                    {
-                        SkillEffectDefinition effect = standby.effects[index];
-                        if (effect.kind == EffectKind.Damage)
-                            total += Mathf.Max(0, Mathf.FloorToInt(Attack * effect.scaling)) * (1 + effect.additionalRepeats);
-                    }
-                }
+            int total = 0;
+            foreach (BattleEffectStep step in BattleActionResolver.BuildPlan(this, BattleActionKind.Standby).Steps)
+                if (step.Kind == EffectKind.Damage) total += step.Value;
             return total;
         }
 

@@ -38,6 +38,7 @@ namespace CardCards.Battle
         public void Initialize(BattleView battleView)
         {
             view = battleView;
+            if (unitNameText != null) unitNameText.gameObject.SetActive(false);
             handheldGrid.Initialize(view);
             wornGrid.Initialize(view);
             accessoryGrid.Initialize(view);
@@ -56,7 +57,6 @@ namespace CardCards.Battle
             if (inspectedItem != null && !ItemExists(inspectedItem)) CloseTooltip();
             if (inspectedEnemy != null && !Contains(view.Controller.Enemies, inspectedEnemy)) CloseTooltip();
             if (previewedAlly != null && (!Contains(view.Controller.Allies, previewedAlly) || !previewedAlly.IsAlive)) CloseTooltip();
-            unitNameText.text = inspectedAlly == null ? "请选择角色" : inspectedAlly.Name;
             healthValueText.text = inspectedAlly == null ? "—" : $"{inspectedAlly.CurrentHealth}/{inspectedAlly.MaxHealth}";
             attackValueText.text = inspectedAlly == null ? "—" : inspectedAlly.Attack.ToString();
             healthFill.fillAmount = inspectedAlly == null || inspectedAlly.MaxHealth == 0 ? 0f
@@ -169,7 +169,7 @@ namespace CardCards.Battle
             {
                 BattleUnitState actor = controller.SelectedAlly ?? inspectedAlly;
                 if (actor == null) return text.ToString();
-                text.AppendLine($"{actor.Name} · {actor.CurrentForm.name} · 射程 {actor.AttackRange}");
+                text.AppendLine($"{actor.Name} · 攻击力 {actor.Attack}");
                 text.Append(controller.PreviewAction(actor, action));
             }
             return text.ToString().TrimEnd();
@@ -191,6 +191,8 @@ namespace CardCards.Battle
                 + stats
                 + $"位次 {view.Controller.GetLivingOrder(enemy)}    射程 {enemy.AttackRange}\n"
                 + $"下一步：{view.Controller.DescribeEnemyIntent(enemy)}"
+                + "\n" + enemy.PatternDescription
+                + "\n攻击仅指向我方最前的存活角色；距离超过射程则跳过攻击。"
                 + (enemy.HasVulnerability ? "\n破绽：下一次伤害行动额外承受4点伤害，不叠加。" : "")
                 + (enemy.IsCharging ? $"\n打断进度：{enemy.ChargeDamage}/{enemy.BreakThreshold}（实际生命伤害）" : "") + distance;
         }
@@ -202,7 +204,8 @@ namespace CardCards.Battle
             foreach (BattleActionKind action in actions)
             {
                 SkillDefinition blessing = ally.GetBlessing(action);
-                blessings.AppendLine(ActionName(action) + "祝福：" + (blessing == null ? "空槽" : blessing.displayName));
+                blessings.AppendLine(ActionName(action) + "祝福：" + (blessing == null ? "空槽"
+                    : $"{blessing.displayName}（{blessing.description}）"));
             }
             blessings.Append($"治疗次数 {ally.HealingChargesRemaining}/2");
             if (ally.HasMirrorReflection)

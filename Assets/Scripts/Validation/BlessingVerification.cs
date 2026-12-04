@@ -102,6 +102,7 @@ namespace CardCards.Validation
             run.BattleView.InfoPanel.CloseTooltip();
             Require(run.Save() && File.Exists(run.SavePath), "New run could not save.");
             report.checks.Add("Real SampleScene: v4 isolated Turn run, 19 authored blessings, preparation UI, New Input System, three-slot inspection and saved file");
+            yield return CheckMapBackgrounds(run, report, reportPath, isolated);
             SkillRuleChecks.Run(report.checks);
             yield return CheckRules(run.Chapter, report);
             yield return CheckSceneBattle(run, report, reportPath);
@@ -110,6 +111,119 @@ namespace CardCards.Validation
             report.warnings.Add("Balance samples are fresh-party encounter cross-sections with a deterministic heuristic, not full-run reward simulations or human playability evidence. No enemy HP or authored attack values are reduced.");
             report.warnings.Add("UI bindings and production descriptions were checked; physical pointer feel, layout readability and subjective surprise still require human playtesting.");
             report.checks.Add("Blessing suite completed; old FourActions and pressure-budget checks intentionally excluded because their rules are superseded.");
+        }
+
+        private static IEnumerator CheckMapBackgrounds(RunController run, BattleVerificationReport report, string reportPath, string isolated)
+        {
+            RunProgress original = run.Progress;
+            RunSaveService originalSaves = Get<RunSaveService>(run, "saves");
+            var fixtureSaves = new RunSaveService(Path.Combine(isolated, "map-background-fixture-" + Guid.NewGuid().ToString("N")));
+            var path = new List<RunMapNode>();
+            RunMapNode node = original.map.GetAvailableNodes(null)[0];
+            while (node != null)
+            {
+                path.Add(node);
+                node = node.nextIds.Count == 0 ? null : original.map.GetNode(node.nextIds[0]);
+            }
+            Require(path.Count == 24, "Background fixture needs a connected 24-battle route.");
+            try
+            {
+                foreach (int fight in new[] { 1, 8, 9, 16, 17, 24 })
+                {
+                    RunProgress preparation = BackgroundProbe(run, original, path, fight);
+                    Require(preparation.TryValidate(out string preparationValidation), "Invalid background battle " + fight + " fixture: " + preparationValidation);
+                    Set(run, "<Progress>k__BackingField", preparation);
+                    run.View.Refresh();
+                    AssertMapBackground(run, (fight - 1) / 8, "battle " + fight);
+                }
+
+                RunProgress bossReward = BackgroundProbe(run, original, path, 8);
+                bossReward.completedNodeIds.Add(path[7].id);
+                bossReward.stage = RunStage.Rewards;
+                bossReward.rewards = new RunRewardState { nodeId = path[7].id, recruitRequired = true };
+                foreach (AllyDefinition ally in run.Chapter.partyTemplate.allies)
+                    if (bossReward.rewards.recruitOptions.Count < 3) bossReward.rewards.recruitOptions.Add(ally.contentId);
+                foreach (SkillDefinition blessing in run.Chapter.skills)
+                    if (bossReward.rewards.recruitBlessingOptions.Count < 3) bossReward.rewards.recruitBlessingOptions.Add(blessing.contentId);
+                Require(bossReward.TryValidate(out string rewardValidation), "Invalid Boss reward background fixture: " + rewardValidation);
+                Set(run, "<Progress>k__BackingField", bossReward);
+                run.View.Refresh();
+                AssertMapBackground(run, 0, "battle 8 Boss recruitment reward");
+
+                RunProgress nextMap = BackgroundProbe(run, original, path, 9);
+                nextMap.stage = RunStage.Map;
+                nextMap.currentNodeId = path[7].id;
+                nextMap.rewards = JsonUtility.FromJson<RunRewardState>(JsonUtility.ToJson(bossReward.rewards));
+                nextMap.rewards.equipmentResolved = nextMap.rewards.skillResolved = true;
+                nextMap.rewards.recruitResolved = nextMap.rewards.recruitBlessingResolved = true;
+                nextMap.rewards.chosenRecruitId = nextMap.party.allies[nextMap.party.allies.Count - 1].definitionId;
+                nextMap.rewards.chosenRecruitBlessingId = nextMap.rewards.recruitBlessingOptions[0];
+                SkillDefinition recruitedBlessing = run.Chapter.FindSkill(nextMap.rewards.chosenRecruitBlessingId);
+                nextMap.party.allies[nextMap.party.allies.Count - 1].blessingIds[(int)recruitedBlessing.triggers[0].action] = recruitedBlessing.contentId;
+                Require(nextMap.TryValidate(out string mapValidation), "Invalid next-map background fixture: " + mapValidation);
+                Set(run, "<Progress>k__BackingField", nextMap);
+                run.View.Refresh();
+                AssertMapBackground(run, 1, "map after battle 8 Boss");
+                Require(Get<Text>(run.View, "mapTitle").text.Contains("汹涌暗泉"), "Second map title lost its supplied name.");
+
+                Set(run, "saves", fixtureSaves);
+                foreach (int fight in new[] { 9, 17 })
+                {
+                    RunProgress fixture = BackgroundProbe(run, original, path, fight);
+                    Require(fixture.TryValidate(out string validation), "Invalid background save fixture: " + validation);
+                    Require(fixtureSaves.Save(fixture, out string saveError), "Could not save background fixture: " + saveError);
+                    // Keep the wrong stage visible before loading so a stale Sprite cannot pass this check.
+                    Get<Image>(run.View, "stageBackground").sprite = Get<Sprite[]>(run.View, "stageBackgrounds")[0];
+                    Require(run.Resume(), "Production Resume could not load background fixture: " + run.MenuMessage);
+                    AssertMapBackground(run, (fight - 1) / 8, "resumed battle " + fight + " preparation");
+                    Require(run.Progress.stage == RunStage.Preparation && run.CurrentNode.layer == fight - 1,
+                        "Production Resume changed the background fixture checkpoint.");
+                    yield return RunVerification.Capture(report, reportPath, fight == 9 ? "Blessings-04b-dark-spring" : "Blessings-04c-skeleton-lair");
+                }
+                report.checks.Add("Real RunView.Refresh selects supplied stage backgrounds at battles 1/8/9/16/17/24; battle 8 Boss rewards retain forest, next map uses Dark Spring; production save/Resume restores battle 9/17 backgrounds and non-blocking Image bindings");
+            }
+            finally
+            {
+                Set(run, "saves", originalSaves);
+                Set(run, "<Progress>k__BackingField", original);
+                Require(run.Resume(), "Could not restore original preparation after background probes: " + run.MenuMessage);
+            }
+        }
+
+        private static RunProgress BackgroundProbe(RunController run, RunProgress source, List<RunMapNode> path, int fight)
+        {
+            var progress = new RunProgress
+            {
+                runId = source.runId, seed = source.seed, randomState = source.randomState, map = source.map,
+                stage = RunStage.Preparation, currentNodeId = path[fight - 1].id, party = source.party.Clone()
+            };
+            for (int i = 0; i < fight - 1; i++) progress.completedNodeIds.Add(path[i].id);
+            int partySize = RunProgress.ExpectedPartySize(fight - 1);
+            foreach (AllyDefinition ally in run.Chapter.partyTemplate.allies)
+            {
+                if (progress.party.allies.Count >= partySize) break;
+                if (progress.party.allies.Exists(saved => saved.definitionId == ally.contentId)) continue;
+                progress.party.allies.Add(new RunAllySnapshot
+                {
+                    definitionId = ally.contentId, instanceId = Guid.NewGuid().ToString("N"),
+                    formationIndex = progress.party.allies.Count, health = ally.baseHealth
+                });
+            }
+            Require(progress.party.allies.Count == partySize, "Background fixture is missing recruitment templates.");
+            return progress;
+        }
+
+        private static void AssertMapBackground(RunController run, int stage, string context)
+        {
+            string[] names = { "ForestBackground", "汹涌暗泉", "骷髅巢穴" };
+            Image background = Get<Image>(run.View, "stageBackground");
+            Sprite[] sprites = Get<Sprite[]>(run.View, "stageBackgrounds");
+            Require(background != null && sprites != null && sprites.Length == 3 && sprites[stage] != null,
+                "Missing map background bindings at " + context);
+            Require(background.sprite == sprites[stage] && background.sprite.name == names[stage] &&
+                background.sprite.texture != null && !background.raycastTarget && background.preserveAspect &&
+                background.transform.GetSiblingIndex() == 0,
+                "Wrong supplied map background, rendering settings or UI blocking at " + context);
         }
 
         private static IEnumerator CheckRules(RunChapterDefinition chapter, BattleVerificationReport report)
@@ -178,12 +292,12 @@ namespace CardCards.Validation
                 Restore(battle, new[] { solo }, new[] { Enemy(500) }); battle.StartBattle();
                 BattleUnitState enemy = battle.Enemies[0]; enemy.ApplyVulnerability();
                 Act(battle, solo, BattleActionKind.Standby);
-                Require(enemy.CurrentHealth == 486 && !enemy.HasVulnerability,
-                    "Vulnerability must add +4 once per action across base and blessing damage.");
+                Require(enemy.CurrentHealth == 491 && !enemy.HasVulnerability,
+                    "Vulnerability must add +4 once to the blessing's replacement damage (5+4).");
                 solo = FixtureActor(); solo.TryEquipSkill(chapter.FindSkill("blessing_opening"), out _);
                 Restore(battle, new[] { solo }, new[] { Enemy(500) }); battle.StartBattle();
                 enemy = battle.Enemies[0]; Act(battle, solo, BattleActionKind.Standby);
-                Require(enemy.CurrentHealth == 490 && enemy.HasVulnerability,
+                Require(enemy.CurrentHealth == 495 && enemy.HasVulnerability,
                     "Newly applied vulnerability must not be consumed by its own action.");
                 enemy.ApplyVulnerability(); enemy.AdvanceVulnerability();
                 Require(enemy.HasVulnerability, "Vulnerability expired before next player opportunity.");
@@ -297,10 +411,57 @@ namespace CardCards.Validation
             Set(battle, "enemyActionDelay", 0f);
             try
             {
+                BattleUnitState actor = battle.Allies[0];
+                var originalBlessings = new SkillDefinition[actor.Blessings.Count];
+                for (int i = 0; i < originalBlessings.Length; i++) originalBlessings[i] = actor.Blessings[i];
+                try
+                {
+                    SkillDefinition mirrorBlade = run.Chapter.FindSkill("blessing_mirror_blade");
+                    Require(actor.Attack == 8 && mirrorBlade != null && actor.TryEquipSkill(mirrorBlade, out _),
+                        "Production mirror-blade hover needs the unchanged attack-8 starter and authored blessing.");
+                    battle.SelectAlly(actor);
+                    run.BattleView.InfoPanel.InspectUnit(actor);
+                    run.View.Refresh();
+                    Button oldSlot = Get<Button>(run.View, "equippedSkillButton");
+                    Require(oldSlot != null && !oldSlot.gameObject.activeSelf,
+                        "The redundant lower-left blessing slot reappeared during production refresh.");
+                    BattleInfoPanelView info = run.BattleView.InfoPanel;
+                    info.CloseTooltip();
+                    Button flipButton = Get<Button>(run.BattleView, "flipButton");
+                    info.PreviewAction(BattleActionKind.Flip, flipButton, new Vector2(Screen.width * .7f, Screen.height * .45f));
+                    string description = (string)typeof(BattleInfoPanelView)
+                        .GetMethod("DescribeAction", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(info, new object[] { BattleActionKind.Flip });
+                    string body = Get<Text>(info.Tooltip, "bodyText").text;
+                    Require(info.Tooltip.IsVisible && body == description && body.Contains("镜刃") && body.Contains("伤害12") &&
+                        body.Contains(mirrorBlade.description) && !System.Text.RegularExpressions.Regex.IsMatch(body, @"射程\s*\d"),
+                        "Real flip hover must include mirror blade's effect, show final damage12 once, and omit range numbers.");
+                    Require(body.IndexOf("伤害12", StringComparison.Ordinal) == body.LastIndexOf("伤害12", StringComparison.Ordinal),
+                        "Production mirror-blade hover repeated its final single-target damage.");
+                    report.textSnapshot.Add("PRODUCTION MIRROR-BLADE HOVER: " + body.Replace('\n', '|'));
+                    yield return RunVerification.Capture(report, reportPath, "PlaytestFixes-mirror-blade-hover");
+                    report.checks.Add("Production preparation hover: temporary authored mirror blade on the selected attack-8 starter shows its effect and one final damage12, no range numbers; lower-left blessing slot stays hidden after RunView.Refresh; original blessings restored without save operations");
+                }
+                finally
+                {
+                    actor.RestoreBlessings(originalBlessings);
+                    run.BattleView.InfoPanel.CloseTooltip();
+                    run.BattleView.Refresh();
+                }
                 int originalMaximum = battle.Allies[0].MaxHealth;
                 battle.StartBattle();
                 while (battle.IsPresenting) yield return null;
                 yield return RunVerification.Capture(report, reportPath, "Blessings-05-battle-intent");
+                BattleUnitState inspectedEnemy = battle.Enemies[0];
+                run.BattleView.InfoPanel.PreviewEnemy(inspectedEnemy, run.BattleView,
+                    new Vector2(Screen.width * .65f, Screen.height * .35f));
+                string enemyBody = Get<Text>(run.BattleView.InfoPanel.Tooltip, "bodyText").text;
+                Require(run.BattleView.InfoPanel.Tooltip.IsVisible && enemyBody.Contains("普攻前排 4") &&
+                    enemyBody.Contains("普攻 4 → 重击 8 → 恢复") && enemyBody.Contains("射程 2"),
+                    "Production enemy details must explain current attack, the 4/8 cycle and role range.");
+                yield return RunVerification.Capture(report, reportPath, "PlaytestFixes-enemy-details");
+                run.BattleView.InfoPanel.CloseTooltip();
+                report.checks.Add("Production enemy details explain ordinary 4/heavy 8/recovery and melee range 2; action damage and UI bindings retained");
                 int healthBeforeFinalAction = battle.Allies[0].CurrentHealth;
                 yield return AutomatedBattle(battle, () => healthBeforeFinalAction = battle.Allies[0].CurrentHealth);
                 Require(battle.Phase == BattlePhase.Victory, "Authored first encounter failed basic policy.");
@@ -569,7 +730,7 @@ namespace CardCards.Validation
             foreach (EquipmentInstance item in available)
             {
                 if (battle.Backpack.Find(item) == null) continue;
-                BattleUnitState recipient = null; InventoryGridState destination = null; int best = 0;
+                BattleUnitState recipient = null; int best = 0;
                 foreach (BattleUnitState actor in battle.Allies)
                     if (actor.IsAlive)
                         foreach (InventoryGridState grid in actor.EquipmentGrids)
@@ -577,11 +738,9 @@ namespace CardCards.Validation
                             {
                                 int old = grid.Placements.Count == 0 ? 0 : EquipmentRating(grid.Placements[0].Item.Definition);
                                 int score = EquipmentRating(item.Definition) - old;
-                                if (score > best) { best = score; recipient = actor; destination = grid; }
+                                if (score > best) { best = score; recipient = actor; }
                             }
                 if (recipient == null) continue;
-                if (destination.Placements.Count > 0 &&
-                    !battle.TryAutoMoveEquipment(destination.Placements[0].Item, destination, null, out _)) continue;
                 Require(battle.TryAutoMoveEquipment(item, battle.Backpack, recipient, out _), "Could not equip claimed reward through production API.");
             }
         }
@@ -619,6 +778,7 @@ namespace CardCards.Validation
             while (battle.Phase != BattlePhase.Victory && battle.Phase != BattlePhase.Defeat && battle.TurnNumber <= 40)
             {
                 completePresentation?.Invoke();
+                if (battle.Phase == BattlePhase.Victory || battle.Phase == BattlePhase.Defeat) yield break;
                 if (battle.TurnNumber != lastTurn)
                 {
                     lastTurn = battle.TurnNumber;

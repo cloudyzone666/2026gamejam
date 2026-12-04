@@ -20,6 +20,30 @@ namespace CardCards.EditorTools
         private static readonly Color Paper = new Color(.96f, .94f, .88f);
         private static Font Font => Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
+        [MenuItem("Card Cards/Authoring/Refresh Playtest Layout")]
+        public static void RefreshPlaytestLayout()
+        {
+            var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            BattleView view = UnityEngine.Object.FindObjectOfType<BattleView>(true);
+            if (view == null) throw new InvalidOperationException("SampleScene BattleView is missing.");
+            view.ApplyPlaytestLayout();
+            var run = UnityEngine.Object.FindObjectOfType<CardCards.Run.RunView>(true);
+            if (run != null)
+            {
+                foreach (string name in new[] { "RunHeaderBacking", "MessageBacking" })
+                {
+                    Transform backing = run.transform.Find(name);
+                    if (backing != null) backing.gameObject.SetActive(false);
+                }
+                var data = new SerializedObject(run);
+                foreach (string field in new[] { "runHeader", "messageText" })
+                    if (data.FindProperty(field).objectReferenceValue is Text label) label.gameObject.SetActive(false);
+            }
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save the playtest layout.");
+            Debug.Log("Playtest layout refreshed locally; battle data and existing scene wiring retained.");
+        }
+
         [MenuItem("Card Cards/Authoring/Refresh Book Text Contrast")]
         public static void RefreshBookContrast()
         {
@@ -186,6 +210,7 @@ namespace CardCards.EditorTools
             Bind(view, "restartButton", restart);
             Bind(controller, "view", view);
             // The same local, idempotent path used at runtime restores the wheel after a rebuild.
+            view.ApplyPlaytestLayout();
             view.EnsureWheelPresentation(Font);
             if (events == null) events = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)).GetComponent<EventSystem>();
             if (events.GetComponent<InputSystemUIInputModule>() == null) events.gameObject.AddComponent<InputSystemUIInputModule>();

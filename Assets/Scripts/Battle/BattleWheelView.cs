@@ -101,7 +101,7 @@ namespace CardCards.Battle
             buttonText = Label("Label", buttonImage.transform, "转动\n1 AP", font, 12, Ink,
                 Vector2.zero, new Vector2(44f, 42f));
             Color readableGold = new Color(.97f, .91f, .70f, 1f);
-            availabilityText = Label("Availability", root, "本战 1/1 · 各 25%", font, 11, readableGold,
+            availabilityText = Label("Availability", root, "本回合 1/1 · 各 25%", font, 11, readableGold,
                 new Vector2(0f, -125f), new Vector2(132f, 20f));
             AddReadableOutline(availabilityText);
             statusText = Label("Status", root, "我方回合可用", font, 11, readableGold,
@@ -141,7 +141,7 @@ namespace CardCards.Battle
             float eased = 1f - Mathf.Pow(1f - progress, 3f);
             disk.localRotation = Quaternion.Euler(0f, 0f, (-1440f + sector * 90f) * eased);
             buttonText.text = spinning ? "转动中" : controller.WheelUsed ? Names[sector] : "转动\n1 AP";
-            availabilityText.text = controller.WheelUsed ? "本战已使用 · 各 25%" : "本战 1/1 · 各 25%";
+            availabilityText.text = controller.WheelUsed ? "本回合已使用 · 各 25%" : "本回合 1/1 · 各 25%";
             statusText.text = spinning ? "停稳后生效" : controller.WheelUsed ? Names[sector] + " · 已生效"
                 : canSpin ? "点击转动 · 悬停看效果" : reason;
             if (!spinning && controller.WheelUsed && controller.WheelResult == BattleWheelResult.DarkWhisper)
@@ -168,7 +168,8 @@ namespace CardCards.Battle
             text.AppendLine("轮转：我方存活队列前后反序；单人也消耗次数。");
             text.AppendLine("暗语：接下来的整个敌方回合，攻击伤害 ×2。");
             text.AppendLine("反转：每名敌人更换成其他合法意图。");
-            text.AppendLine(canSpin ? "无需选中角色；消耗 1 AP，本战只能使用一次。" : reason);
+            text.AppendLine("全队每个我方回合一次，消耗 1 AP；无需选中角色。");
+            if (!canSpin) text.AppendLine(reason);
             if (!string.IsNullOrEmpty(controller.WheelMessage)) text.Append(controller.WheelMessage);
             return text.ToString().TrimEnd();
         }

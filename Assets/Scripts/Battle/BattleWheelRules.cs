@@ -10,8 +10,9 @@ namespace CardCards.Battle
         public const float SpinDuration = 1.8f;
         private const string RulesVersion = "turn_wheel_v1";
 
-        public static uint CreateRandomState(int runSeed, string nodeId)
+        public static uint CreateRandomState(int runSeed, string nodeId, int turnNumber = 1)
         {
+            if (turnNumber < 1) throw new ArgumentOutOfRangeException(nameof(turnNumber));
             // String.GetHashCode is deliberately avoided: its value need not survive a restart.
             uint hash = 2166136261u;
             unchecked
@@ -24,6 +25,11 @@ namespace CardCards.Battle
                     hash = (hash ^ (byte)character) * 16777619u;
                     hash = (hash ^ (byte)(character >> 8)) * 16777619u;
                 }
+                // Keep opening outcomes stable; later turns have their own stream even if the
+                // player skipped an earlier spin or reversal consumed a different number of draws.
+                if (turnNumber > 1)
+                    for (int shift = 0; shift < 32; shift += 8)
+                        hash = (hash ^ ((uint)turnNumber >> shift & 255u)) * 16777619u;
                 hash ^= hash >> 16;
                 hash *= 0x7FEB352Du;
                 hash ^= hash >> 15;

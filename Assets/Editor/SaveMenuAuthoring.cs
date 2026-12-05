@@ -67,7 +67,7 @@ namespace CardCards.EditorTools
             pause.gameObject.SetActive(false);
             confirmation.gameObject.SetActive(false);
             retry.gameObject.SetActive(false);
-            openPause.gameObject.SetActive(false);
+            view.ApplyNavigationLayout();
             root.SetAsLastSibling();
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save save-menu scene wiring.");

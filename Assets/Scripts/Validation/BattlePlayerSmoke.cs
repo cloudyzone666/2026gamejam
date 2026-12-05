@@ -249,6 +249,11 @@ namespace CardCards.Validation
             Require(context.view.GetComponent<CanvasScaler>().referenceResolution == new Vector2(1280, 720), "Reference resolution changed.");
             if (!Application.isEditor) Require(Screen.width == 1280 && Screen.height == 720 && !Screen.fullScreen, "Player window is not 1280x720.");
             SetField(controller, "enemyActionDelay", .01f);
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-book-ui-polish-only") >= 0)
+            {
+                yield return BookUiPolishChecks.Run(controller, context.view, report, reportPath, mouse, keyboard);
+                yield break;
+            }
             yield return FourActionsRuleChecks.Run(controller, report.checks);
             Require(controller.Phase == BattlePhase.Preparation && controller.Allies.Count == 4 && controller.Enemies.Count == 4, "Default 4v4 preparation missing.");
             yield return null;
@@ -299,9 +304,7 @@ namespace CardCards.Validation
             EquipmentItemView daggerView = FindItem(context, dagger);
             var handGrid = ReadField<InventoryGridView>(context.view.InfoPanel, "handheldGrid");
             Vector2 start = Center((RectTransform)daggerView.transform);
-            RectTransform handRect = (RectTransform)handGrid.transform;
-            Vector2 destination = RectTransformUtility.WorldToScreenPoint(null,
-                handRect.TransformPoint(new Vector3(handRect.rect.xMin + 20f, handRect.rect.yMax - 20f, 0f)));
+            Vector2 destination = handGrid.CellScreenCenter(0, 0);
             yield return PointerDrag(context, start, destination);
             Require(ReferenceEquals(dagger.Grid, actor.EquipmentGrids[0]), "Real UI drag did not equip dagger.");
             Check(context, "Virtual mouse drag equips backpack item into a real equipment grid without losing instances");

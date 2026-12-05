@@ -1,6 +1,76 @@
 # Card_Cards：交付及验证记录
 
-## 当前迭代：2026-12-04 治疗耗尽后的目标选择（Windows回归及正式构建完成）
+## 当前迭代：2026-12-05 蓝线背包、统一按钮及棕色背衬（专项验证及正式构建完成）
+
+依据：用户四项细化反馈、画蓝线的`BookUiRound2-FinalBook.png`及旧按钮棕色背衬截图。以下为本轮实际执行，北京时间（UTC+8）；未提交或推送。
+
+完成：背包显示四角改为Canvas(668,417)、(1050,417)、(668,652)、(1089,652)，外框沿蓝线扩展，原5×3／15格、装备及落点提示随同一投影适配。四操作共用静置底形／Alpha，内部保留各自符号；控件大小与透明命中机制沿用。恢复原作者画在四旧按钮背后的不规则棕色背衬，只对四旧绿按钮及轮廓局部修补。页内及页边增加暖棕灰污渍、断线、划痕，透明格子之下和按钮底形均可见纹理。头像、属性条、上轮位置与装备图标比例保持。
+
+接线：已通过`BookUiAuthoring.ApplyPolish`保存现有SampleScene，仅背包Rect和三处投影角参数发生本轮序列化变化；原Sprite GUID、按钮与控制器引用沿用，无手动Inspector步骤。没有新增组件、依赖、ProjectSettings、Layer、碰撞或动画事件修改；规则和容量未改。
+
+| 本轮实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与Development构建 | **19:54:00成功，0错误／0警告** | `Logs/BookUiRound3-DevelopmentBuild01.json`、同名`.log` |
+| 实际Windows书本专项 | **19:55:09通过10组，运行错误0**，D3D11、1280×720，7张截图 | `Logs/BookUiRound3-Player01.json`、同名`.log`及`-Screenshots/` |
+| 蓝线与新增区域真实拖放 | 421×235显示范围、右上(1050,417)／右下(1089,652)、重复布局无累加通过；虚拟鼠标实际拖至旧轮廓外新增右上与右下区域，分别落4,0／4,2格，绿预览及同一物品转移成功，实际图片UV抓点误差要求小于2px | Player报告checks／inputDiagnostics及两张新增区拖放截图 |
+| 统一按钮及原交互 | 四Sprite Alpha轮廓一致、内符号RGB有区别；20个不透明中心／轮廓点命中正确按钮，16个透明角点拒绝自身；三缩放下15格及3槽、悬停、三部位穿戴、同部位互换、错误部位及外部回滚、双击、空白取消、调整退出均通过 | 同一Player报告 |
+| 素材与画面检查 | 四图Alpha逐像素差0；grid/frame原文件SHA不变。修补种子与扩张限制到四旧按钮区域，头像右上496像素及攻击条右端400像素对比原图统一调色后额外改动0。实际查看本轮穿戴、操作悬停及两个新增区拖拽截图，棕块与网格内部纹理可见 | `Logs/BookUiRound3-ArtChecks.json`、`BookUiRound3-ArtProtectedPixels.json`；`Logs/BookUiRound3-FinalBook.png`裁自本轮实际截图(0,372,1280,348) |
+| 正式Windows构建 | **19:58:08成功，0错误／0警告，development=false、buildOptions=None**；未另行运行正式包，交互证据来自同源Development包 | `Logs/BookUiRound3-WindowsBuild01.json`、同名`.log`；`Builds/BookUiRound3/Windows/CardCards.exe` |
+| 静态与保护 | 41份本轮前配置／场景／Prefab快照只有授权SampleScene变化，其余40份字节一致；构建自动写回URP留档后从本轮备份恢复。Assets缺失meta0、重复GUID0；代码／文档空白检查见最终静态报告 | `Logs/BookUiRound3-StaticReview.json`、`Logs/BookUiRound3-Baseline/protected.json` |
+
+本轮未执行Editor Play Mode、24战全流程、地图/Esc重测或物理键鼠试玩。地图/Esc生产逻辑未改，上轮专项结果仅代表上轮版本。输入采用隔离虚拟键鼠，书本测试在Start前关闭Run／存档，不读写普通存档。截图来自隐藏D3D11 Player临时URP相机／RenderTexture，不代表桌面背缓冲。保留先前未提交工作、无关文件`h origin main`及用户已运行的旧Player。
+
+修图过程发现最初整块色相筛选会触及头像蓝角和绿属性条，已改为四旧按钮独立种子／修补范围，并通过上述像素对照；最终构建使用修正素材。原Desktop网格／边框／操作源当前缺失，脚本保留未变网格／框，操作从本轮备份的首轮裁切Sprite提取符号；保存原裁切源到`Logs/BookUiPolish-ActionSources`，重跑不叠加处理。学习报告`Docs/BookUiPolish-Learning.md`补充显示边界与容量分离、同形Sprite及局部掩膜职责。
+
+最短人工验收：运行本轮正式包，检查蓝线右界、四同形按钮／各自符号、棕色背衬与格内纹理；把装备拖入右上及右下格，悬停操作并进入／退出调整。分发保留整个`Builds/BookUiRound3/Windows/`目录；美术偏好和物理手感仍待用户试玩。
+
+## 历史迭代：2026-12-05 书本第二轮细化、地图与Esc（专项验证及正式构建完成）
+
+依据：用户六项细化反馈及桌面`BookUiPolish-FinalBook.png`参考。以下均为本轮实际执行，北京时间（UTC+8）；未提交或推送。
+
+完成：四操作控件从64×56扩大到96×80，Sprite按比例显示，透明边距按Alpha拒绝命中；原按钮外围恢复原纸色。背包网格／框左移20像素、右页上沿拱高降低约15像素；装备槽逻辑内边距9→2像素，保持原图比例与投影。两页边缘添加暖棕灰线条、渗污及原图叶形角纹，柔化外封皮角。按348像素高参考，底图与BookInfo整体下移67个Canvas像素，直属Canvas的背包同步移动。左上原菜单位置改为130×34的“查看地图”，旧可见菜单持续隐藏，原Esc暂停／关闭／取消优先级与奖励整理按钮状态保持。
+
+接线：`BookUiAuthoring.ApplyPolish`已保存现有SampleScene的布局和导航；无手动Inspector步骤。沿用原Canvas、BattleInfo与四网格、RunView、SaveMenuView及引用，没有重建Canvas、增加依赖或修改引擎／输入／ProjectSettings。四张96×96操作贴图启用CPU可读Alpha，其余书本贴图仍不可读。战斗规则未改。
+
+| 本轮实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与Development构建 | **18:58:41成功，0错误／0警告**；场景布局与导航已保存 | `Logs/BookUiRound2-DevelopmentBuild01.json`、同名`.log` |
+| 实际Windows书本专项 | **18:59:42通过9组，运行错误0**，D3D11、1280×720，6张截图 | `Logs/BookUiRound2-Player01.json`、同名`.log`及`-Screenshots/` |
+| 位置、按钮与装备 | 67像素整体下移、背包左移20、96×80操作、重复布局不累计偏移通过；真实Canvas射线20个不透明中心／轮廓点命中正确按钮，16个透明角点拒绝自身；装备槽实际mesh面积超过旧9像素内边距的1.4倍，投影顶点均在正确格内 | Player报告checks及inputDiagnostics；4张Action meta均isReadable=1 |
+| 原书本交互 | 15格与3槽在0.73／1／1.27缩放下映射、斜面空区拒绝命中、真实虚拟鼠标悬停／三部位穿戴／同部位互换／错误部位及外部回滚／远格偏心抓取／双击／空白取消／操作与调整退出通过；实际图片UV抓点误差要求小于2px | 同一Player报告 |
+| 实际Windows地图及Esc专项 | **18:59:48通过2组，运行错误0**，2张截图。真实虚拟鼠标经过新建、确认、开局祝福、角色及地图节点进入整备，再从左上地图打开／返回且队伍路线不变；真实虚拟键盘Esc暂停／继续且未同帧重开，恢复后地图仍可用，刷新不会让菜单按钮重现 | `Logs/BookUiRound2-Navigation01.json`、同名`.log`及`-Screenshots/`；仅用`Logs/RunVerificationBookUiRound2-01`存档目录 |
+| 画面人工检查 | 实际查看本轮穿戴、操作悬停、地图及暂停截图；图标更大、书本位置与参考一致，页边有协调纹理。最终书本预览裁自本轮实际1280×720截图的(0,372,1280,348)区域 | `Logs/BookUiRound2-FinalBook.png`、`Logs/BookUiPolish-BookPreview.png` |
+| 正式Windows构建 | **19:01:51成功，0错误／0警告，development=false、buildOptions=None**；未另行运行正式包，交互证据来自同源Development包 | `Logs/BookUiRound2-WindowsBuild01.json`、同名`.log`；`Builds/BookUiRound2/Windows/CardCards.exe` |
+| 静态与保护 | 41份本轮前配置／场景／Prefab快照只有授权SampleScene改变，其余40份字节一致；构建自动写回URP留档后恢复。Assets缺失meta0、重复GUID0；差异空白检查见最终静态报告 | `Logs/BookUiRound2-StaticReview.json`、`Logs/BookUiRound2-Baseline/protected.json` |
+
+本轮未执行Editor Play Mode、24战全流程回归或物理键鼠试玩。截图来自实际隐藏D3D11 Player临时URP相机／RenderTexture，不代表桌面背缓冲；两套专项输入均隔离，不读写普通玩家存档。未改Package、Unity版本、Layer、碰撞或动画事件。保留首轮未提交工作和无关未跟踪文件`h origin main`。分发须保留整个`Builds/BookUiRound2/Windows/`目录。
+
+最短人工验收：运行本轮正式包，在整备查看更大的四操作与装备图标；拖放三部位及同部位互换，悬停仍有名称／AP说明；左上“查看地图”打开后返回；按Esc打开暂停，再按Esc继续，应恢复原整备。美术偏好与物理手感仍待用户试玩。学习报告`Docs/BookUiPolish-Learning.md`新增第二轮布局、透明命中与导航职责。
+
+## 历史迭代：2026-12-05 书本清理、图标与倾斜网格（专项验证及正式构建完成）
+
+依据：用户要求清理书本白边／顶部残留、提高饱和度和线条对比；使用提供的网格、边框及四操作图标，移除按钮文字与装备方底，并整体适配倾斜。以下为本次实际执行，时间为北京时间（UTC+8）；未提交或推送。
+
+完成：清理书本外围及上沿，修整右页矩形补丁、左页旧操作底图与装备槽加号。网格和边框先去白、还原平面线稿，再与装备和落点提示统一投影到书页；保留5×3背包，不因参考图4×4改变容量。四操作顺序为静置／旋转／翻面／调整，切分排除右上杂物，名称及AP标签清空隐藏，悬停继续提供说明；调整期间图标高亮。装备沿用已有透明原图，移除运行时方底，先在逻辑平面等比居中再投影。鼠标落格与装备射线使用同一逆映射，拖拽跨背包与扁装备槽保持图像抓点。
+
+接线：现有 `SampleScene` 的 Canvas 增加 `BookUiPresentation`、绑定六张Sprite并调整现有按钮／四个网格，控制器和Prefab引用保留。运行时通过 `BattleView.ApplyPlaytestLayout` 恢复同一布局，无需手动挂载或Inspector绑定。没有新增依赖、修改Unity／输入版本、Layer、碰撞或动画事件；本轮不处理背景画风和战斗卡面浮动边缘。
+
+| 本次实际验证 | 结果与边界 | 证据 |
+| --- | --- | --- |
+| Unity编译与Development构建 | **18:04:22成功，0错误／0警告**，Unity2022.3.62f3c1；场景接线已保存 | `Logs/BookUiPolish-DevelopmentBuild03.json`、同名 `.log`；`Logs/BookUiPolish-authoring.json` |
+| 实际Windows专项 | **18:05:19通过7组，运行错误0**，Direct3D11、1280×720，6张截图；本轮未执行Editor Play Mode或全流程24战回归 | `Logs/BookUiPolish-Player02.json`、同名 `.log`、同名 `-Screenshots/` |
+| 几何与真实输入 | 15格与三个穿戴槽在0.73／1／1.27局部缩放下正反映射；倾斜包围盒空区拒绝命中；真实Input System虚拟鼠标检查四图标悬停、三个部位装备、同部位互换、错误部位／外部回滚、远端格偏心抓取、双击、空白取消及调整退出。实际Canvas mesh的同UV抓点误差要求小于2px；未改变原生命装备规则 | 最终Player报告的checks及inputDiagnostics |
+| 素材与画面 | 实际查看本轮整备、穿戴、两个拖拽位置、操作说明和调整退出画面；书本外围显示背景，网格／框贴合，装备无方底。七张输出素材最外圈均透明；书本保留抗锯齿与浅色内页 | `Logs/BookUiPolish-BookPreview.png`、`BookUiPolish-ActionsPreview.png`；最终Player六张截图；`Logs/BookUiPolish-FinalBook.png`为其中一张截图的书本区域裁切 |
+| 正式Windows构建 | **18:08:01成功，0错误／0警告，development=false、buildOptions=None**；正式包未另行运行，实际交互与画面证据来自同源Development包 | `Logs/BookUiPolish-WindowsBuild01.json`、同名 `.log`；`Builds/BookUiPolish/Windows/CardCards.exe` |
+| 静态与保护 | C#／Markdown差异空白检查通过；Assets缺失meta0、重复GUID0。41份配置／场景／Prefab快照中只有本轮授权的SampleScene改变，其余40份恢复并核对一致；保留Unity场景固有空字段格式 | `Logs/BookUiPolish-StaticReview.json`、`Logs/BookUiPolish-Baseline/protected.json` |
+
+输入使用隔离虚拟鼠标／键盘；测试在Start前关闭Run与存档服务，仅创建运行时装备，不读写正常玩家存档。截图来自实际隐藏D3D11 Player的临时URP相机／RenderTexture，不代表可见桌面背缓冲或物理鼠标手感。正式包分发须保留整个 `Builds/BookUiPolish/Windows/` 目录。美术偏好与物理拖拽手感待用户试玩。
+
+过程记录：首次编译发现专项使用了Unity2022不存在的带参 `CanvasRenderer.GetMesh`，已改为无参读取且不销毁Unity持有的mesh；早期nographics构建有环境探针警告，最终D3D11构建0警告。Player01的互换检查错误要求生命不变，但短匕比剑多2生命；按既有满血换装规则修正夹具并拆开实例／返回格／生命断言后，Player02全部通过，未改生产规则。Unity构建自动写回的URP资产留档后恢复本轮原始字节，无关未跟踪文件 `h origin main` 保留。
+
+最短人工验收：打开 `SampleScene` 或本轮正式包，查看书本外围和新网格；在战前向三个穿戴槽拖入对应装备，再将同部位装备直接互换，错误部位应回原位；悬停四个图标应显示名称与AP、按钮上没有文字。战中进入调整后图标高亮，悬停说明退出免费，再点一次退出。技术学习见 [书本倾斜界面学习](Docs/BookUiPolish-Learning.md)。
+
+## 历史迭代：2026-12-04 治疗耗尽后的目标选择（Windows回归及正式构建完成）
 
 依据：用户反馈旋转的治疗次数耗尽后仍需点击队友，要求同时排查其他操作。以下为本次实际执行，时间为北京时间（UTC+8），未提交或推送。
 

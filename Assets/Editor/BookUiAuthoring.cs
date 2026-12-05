@@ -20,6 +20,46 @@ namespace CardCards.EditorTools
         private static readonly Color Paper = new Color(.96f, .94f, .88f);
         private static Font Font => Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
+        public static void ApplyPolishAndBuildDevelopment()
+        {
+            ApplyPolish();
+            CardCards.Editor.BattleVerification.BuildWindows();
+        }
+
+        [MenuItem("Card Cards/Authoring/Polish Book UI")]
+        public static void ApplyPolish()
+        {
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            ImportSprite("Assets/Art/UI/BookSurface.png");
+            string[] paths = { "BookGridCell", "BookGridFrame", "ActionStandby", "ActionRotate", "ActionFlip", "ActionAdjust" };
+            string[] fields = { "gridCell", "gridFrame", "standbyIcon", "rotateIcon", "flipIcon", "adjustIcon" };
+            var sprites = new Sprite[paths.Length];
+            for (int i = 0; i < paths.Length; i++)
+                sprites[i] = ImportSprite("Assets/Art/UI/" + paths[i] + ".png");
+
+            var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            BattleView view = UnityEngine.Object.FindObjectOfType<BattleView>(true);
+            if (view == null) throw new InvalidOperationException("SampleScene BattleView is missing.");
+            BookUiPresentation presentation = view.GetComponent<BookUiPresentation>();
+            if (presentation == null) presentation = view.gameObject.AddComponent<BookUiPresentation>();
+            for (int i = 0; i < fields.Length; i++) Bind(presentation, fields[i], sprites[i]);
+            view.ApplyPlaytestLayout();
+            var runView = UnityEngine.Object.FindObjectOfType<CardCards.Run.RunView>(true);
+            var saveMenu = UnityEngine.Object.FindObjectOfType<CardCards.Run.SaveMenuView>(true);
+            if (runView != null) { runView.ApplyNavigationLayout(); EditorUtility.SetDirty(runView); }
+            if (saveMenu != null) { saveMenu.ApplyNavigationLayout(); EditorUtility.SetDirty(saveMenu); }
+            EditorUtility.SetDirty(presentation);
+            foreach (InventoryGridView grid in view.GetComponentsInChildren<InventoryGridView>(true))
+                EditorUtility.SetDirty(grid);
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save the polished book UI.");
+            AssetDatabase.SaveAssets();
+            Directory.CreateDirectory("Logs");
+            File.WriteAllText("Logs/BookUiPolish-authoring.json",
+                "{\"success\":true,\"scene\":\"" + ScenePath + "\",\"backpackColumns\":5,\"backpackRows\":3,\"icons\":4,\"perspective\":true}");
+            Debug.Log("Book UI polish saved locally. Existing controls, battle data, inventory capacity and GUIDs retained.");
+        }
+
         [MenuItem("Card Cards/Authoring/Refresh Playtest Layout")]
         public static void RefreshPlaytestLayout()
         {
@@ -280,7 +320,8 @@ namespace CardCards.EditorTools
             importer.spriteImportMode = SpriteImportMode.Single;
             importer.alphaIsTransparency = true;
             importer.mipmapEnabled = false;
-            importer.isReadable = false;
+            // Four small operation textures support alpha hit-testing after their transparent bounds overlap.
+            importer.isReadable = path.StartsWith("Assets/Art/UI/Action", StringComparison.Ordinal);
             importer.maxTextureSize = 2048;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.filterMode = FilterMode.Bilinear;

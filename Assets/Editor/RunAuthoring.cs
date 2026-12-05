@@ -420,7 +420,7 @@ namespace CardCards.EditorTools
             Text endingText = TextAt("Text", ending, "旅程完成", 640, 300, 1050, 240, 34, Paper);
             Button restart = ButtonAt("NewRun", ending, "重新出发", 640, 505, 280, 54, 22);
             ending.gameObject.SetActive(false);
-            Button viewMap = ButtonAt("ViewMap", root, "查看地图", 105, 694, 170, 36, 16);
+            Button viewMap = ButtonAt("ViewMap", root, "查看地图", 200, 20, 130, 34, 16);
 
             RectTransform details = FullPanel("DetailsPanel", root, new Color(.025f, .105f, .09f, .97f));
             Text detailsText = TextAt("Text", details, "祝福详情", 640, 315, 1000, 490, 23, Paper);

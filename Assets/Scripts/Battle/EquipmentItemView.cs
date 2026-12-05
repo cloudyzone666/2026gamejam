@@ -6,15 +6,17 @@ namespace CardCards.Battle
 {
     /// <summary>Click previews; dragging uses a non-interactive ghost and an atomic controller transfer.</summary>
     public sealed class EquipmentItemView : MonoBehaviour, IPointerClickHandler, IInitializePotentialDragHandler,
-        IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
+        IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler, ICanvasRaycastFilter
     {
         private InventoryGridView source;
         private EquipmentInstance item;
         private Image background;
         private Image icon;
         private Text label;
-        private Outline outline;
+        private Image selectionFrame;
         private RectTransform ghost;
+        private Image ghostIcon;
+        private Text ghostLabel;
         private CanvasGroup sourceGroup;
         private bool dragging;
         private float suppressClickUntil;
@@ -26,6 +28,9 @@ namespace CardCards.Battle
         private bool validPlacement;
         private string placementError;
         private Vector2 grabOffset;
+        private Vector2 grabPoint;
+        private int cellX;
+        private int cellY;
 
         public EquipmentInstance Item => item;
         public InventoryGridView Source => source;
@@ -40,21 +45,32 @@ namespace CardCards.Battle
             label = BattleUiFactory.Text("Label", transform, BattleView.GetInterfaceFont(), 14);
             label.color = new Color(0.23f, 0.16f, 0.12f, 1f);
             RefreshAppearance(icon, label, item.Definition);
-            outline = gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(0.46f, 0.22f, 0.12f, 1f);
-            outline.effectDistance = new Vector2(2f, -2f);
-            outline.enabled = false;
+            // The equipment is a transparent cutout; the grid supplies the only paper/background.
+            background.color = Color.clear;
+            selectionFrame = BattleUiFactory.Image("SelectionFrame", transform, new Color(0.50f, 0.26f, 0.06f, 0.9f));
+            selectionFrame.enabled = false;
             sourceGroup = gameObject.AddComponent<CanvasGroup>();
         }
 
         public void Refresh(int x, int y)
         {
-            RectTransform rect = (RectTransform)transform;
-            rect.anchoredPosition = new Vector2(x * source.CellStep.x, -y * source.CellStep.y);
-            rect.sizeDelta = source.PlacementSize(item, item.Rotated);
-            background.color = PaperColor(item.Definition.kind);
+            cellX = x;
+            cellY = y;
+            source.LayoutCellGraphic(background, x, y);
+            background.color = Color.clear;
             RefreshAppearance(icon, label, item.Definition);
-            outline.enabled = ReferenceEquals(source.View.SelectedEquipment, this);
+            source.LayoutEquipmentGraphic(icon, x, y);
+            source.LayoutCellGraphic(label, x, y, 9f);
+            selectionFrame.sprite = source.CellSprite != null ? source.CellSprite
+                : source.View.BackpackGrid != null ? source.View.BackpackGrid.CellSprite : null;
+            source.LayoutCellGraphic(selectionFrame, x, y, 3f);
+            selectionFrame.enabled = selectionFrame.sprite != null && ReferenceEquals(source.View.SelectedEquipment, this);
+        }
+
+        public bool IsRaycastLocationValid(Vector2 screenPoint, Camera eventCamera)
+        {
+            return source != null && source.TryGetCell(screenPoint, eventCamera, out int x, out int y)
+                && x == cellX && y == cellY;
         }
 
         public void OnPointerClick(PointerEventData eventData)
@@ -92,13 +108,10 @@ namespace CardCards.Battle
             if (eventData.button != PointerEventData.InputButton.Left || source == null || item == null
                 || !source.View.Controller.CanModifyEquipment || !source.View.BeginEquipmentDrag(this)) return;
             dragging = true;
-            Vector2 pressLocal;
-            RectTransform ownRect = (RectTransform)transform;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(ownRect, eventData.pressPosition,
-                eventData.pressEventCamera, out pressLocal);
-            grabOffset = new Vector2(pressLocal.x - ownRect.rect.xMin, ownRect.rect.yMax - pressLocal.y);
+            // Store a point on the picture, so fitting it into a differently shaped slot keeps that point under the cursor.
+            source.TryGetGrabPoint(eventData.pressPosition, eventData.pressEventCamera, icon, cellX, cellY, out grabPoint);
             sourceGroup.alpha = 0.35f;
-            Image ghostImage = BattleUiFactory.Image("EquipmentDragGhost", source.View.DragLayer, PaperColor(item.Definition.kind));
+            Image ghostImage = BattleUiFactory.Image("EquipmentDragGhost", source.View.DragLayer, Color.clear);
             ghost = ghostImage.rectTransform;
             ghost.anchorMin = ghost.anchorMax = new Vector2(0.5f, 0.5f);
             ghost.pivot = new Vector2(0f, 1f);
@@ -106,11 +119,10 @@ namespace CardCards.Battle
             group.blocksRaycasts = false;
             group.interactable = false;
             group.alpha = 0.85f;
-            Image ghostIcon = BattleUiFactory.Image("Icon", ghost, Color.white);
-            Text ghostLabel = BattleUiFactory.Text("Label", ghost, BattleView.GetInterfaceFont(), 13);
+            ghostIcon = BattleUiFactory.Image("Icon", ghost, Color.white);
+            ghostLabel = BattleUiFactory.Text("Label", ghost, BattleView.GetInterfaceFont(), 13);
             ghostLabel.color = new Color(0.23f, 0.16f, 0.12f, 1f);
             RefreshAppearance(ghostIcon, ghostLabel, item.Definition);
-            UpdateGhostSize();
             source.View.ShowHint("每件装备占一格；拖动到绿框落位，红框不可放。");
             OnDrag(eventData);
         }
@@ -126,9 +138,6 @@ namespace CardCards.Battle
         private void UpdateDragPreview()
         {
             if (!dragging || ghost == null) return;
-            Vector2 local;
-            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(source.View.DragLayer,
-                pointerPosition, pointerCamera, out local)) ghost.localPosition = local + new Vector2(-grabOffset.x, grabOffset.y);
             InventoryGridView.ClearPreviews(source.View);
             hoveredGrid = InventoryGridView.FindGrid(source.View, pointerPosition, pointerCamera, out hoveredX, out hoveredY);
             validPlacement = false;
@@ -145,6 +154,12 @@ namespace CardCards.Battle
                 }
                 hoveredGrid.ShowPreview(item, hoveredX, hoveredY, false, validPlacement);
             }
+            InventoryGridView shape = hoveredGrid != null ? hoveredGrid : source;
+            int shapeX = hoveredGrid != null ? hoveredX : cellX;
+            int shapeY = hoveredGrid != null ? hoveredY : cellY;
+            grabOffset = shape.LayoutDragGhost(ghost, ghostIcon, ghostLabel, shapeX, shapeY, grabPoint);
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(source.View.DragLayer,
+                pointerPosition, pointerCamera, out Vector2 local)) ghost.localPosition = local - grabOffset;
         }
 
         public void OnEndDrag(PointerEventData eventData)
@@ -170,6 +185,8 @@ namespace CardCards.Battle
         {
             if (ghost != null) Destroy(ghost.gameObject);
             ghost = null;
+            ghostIcon = null;
+            ghostLabel = null;
             if (sourceGroup != null) sourceGroup.alpha = 1f;
             if (source != null && source.View != null)
             {
@@ -180,21 +197,11 @@ namespace CardCards.Battle
             hoveredGrid = null;
         }
 
-        private void UpdateGhostSize()
-        {
-            if (ghost != null)
-            {
-                InventoryGridView bag = source.View.BackpackGrid;
-                ghost.sizeDelta = bag != null ? bag.PlacementSize(item, false) : source.PlacementSize(item, false);
-                grabOffset.x = Mathf.Clamp(grabOffset.x, 0f, ghost.sizeDelta.x - 1f);
-                grabOffset.y = Mathf.Clamp(grabOffset.y, 0f, ghost.sizeDelta.y - 1f);
-            }
-        }
-
         private void Update()
         {
             if (source == null || item == null) return;
-            if (outline != null) outline.enabled = ReferenceEquals(source.View.SelectedEquipment, this);
+            if (selectionFrame != null)
+                selectionFrame.enabled = selectionFrame.sprite != null && ReferenceEquals(source.View.SelectedEquipment, this);
         }
 
         private static void RefreshAppearance(Image iconImage, Text nameLabel, EquipmentDefinition definition)
@@ -215,16 +222,6 @@ namespace CardCards.Battle
             nameLabel.fontSize = 20;
             nameLabel.alignment = TextAnchor.MiddleCenter;
             BattleUiFactory.Stretch(nameLabel.rectTransform, 6f);
-        }
-
-        private static Color PaperColor(EquipmentSlotKind kind)
-        {
-            switch (kind)
-            {
-                case EquipmentSlotKind.Handheld: return new Color(0.69f, 0.76f, 0.69f, 0.96f);
-                case EquipmentSlotKind.Worn: return new Color(0.74f, 0.68f, 0.53f, 0.96f);
-                default: return new Color(0.82f, 0.68f, 0.42f, 0.96f);
-            }
         }
 
         private void OnDisable() { if (source != null && source.View != null && source.View.InfoPanel != null) source.View.InfoPanel.HidePreview(this); CancelDrag(); }

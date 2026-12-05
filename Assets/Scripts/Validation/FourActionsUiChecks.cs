@@ -434,9 +434,7 @@ namespace CardCards.Validation
 
         private static Vector2 FirstCellCenter(InventoryGridView grid)
         {
-            RectTransform rect = (RectTransform)grid.transform;
-            return RectTransformUtility.WorldToScreenPoint(null,
-                rect.TransformPoint(new Vector3(rect.rect.xMin + 20f, rect.rect.yMax - 20f, 0f)));
+            return grid.CellScreenCenter(0, 0);
         }
 
         private static Vector2 Center(RectTransform rect) => RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));

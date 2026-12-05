@@ -149,6 +149,8 @@ namespace CardCards.Battle
                 outline.effectDistance = new Vector2(1f, -1f);
             }
             if (endTurnButton != null) PlaceMiddleControl((RectTransform)endTurnButton.transform, 730f, 170f);
+            BookUiPresentation book = GetComponent<BookUiPresentation>();
+            if (book != null) book.Apply(this);
         }
 
         private static void PlaceMiddleControl(RectTransform rect, float x, float width)
@@ -307,6 +309,8 @@ namespace CardCards.Battle
             flipButton.interactable = !IsTransitionPlaying && controller.CanBeginAction(BattleActionKind.Flip, out reason);
             adjustButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Reorganizing || controller.CanBeginAction(BattleActionKind.Reorganize, out reason));
             SetButtonText(adjustButton, phase == BattlePhase.Reorganizing ? "退出\n0" : "调整\n1");
+            BookUiPresentation book = GetComponent<BookUiPresentation>();
+            if (book != null) book.RefreshActionState(phase == BattlePhase.Reorganizing);
             endTurnButton.interactable = !controller.IsSuspended && !IsTransitionPlaying && (phase == BattlePhase.Preparation || phase == BattlePhase.PlayerTurn);
             SetButtonText(endTurnButton, phase == BattlePhase.Preparation ? "开始战斗" : "结束回合");
             resultPanel.SetActive(finished && !SuppressResultPanel && !IsTransitionPlaying);
@@ -501,7 +505,7 @@ namespace CardCards.Battle
             if (!canvas.rect.Contains(local)) return false;
             // Empty inventory cells deliberately do not block raycasts, but they are still controls.
             foreach (InventoryGridView grid in GetComponentsInChildren<InventoryGridView>())
-                if (RectTransformUtility.RectangleContainsScreenPoint(grid.Rect, point, null)) return false;
+                if (grid.TryGetCell(point, null, out _, out _)) return false;
             pointerHits.Clear();
             if (EventSystem.current != null)
                 EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, pointerHits);
@@ -606,7 +610,7 @@ namespace CardCards.Battle
         private static void SetButtonText(Button button, string label)
         {
             Text text = button.GetComponentInChildren<Text>(true);
-            if (text != null) text.text = label;
+            if (text != null && text.gameObject.activeSelf) text.text = label;
         }
 
         private void BindActionTooltip(Button button, BattleActionKind action)

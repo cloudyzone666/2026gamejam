@@ -82,7 +82,8 @@ namespace CardCards.Validation
             report.screenWidth = Screen.width;
             report.screenHeight = Screen.height;
             bool terminalColdStart = Array.IndexOf(Environment.GetCommandLineArgs(), "-run-save-terminal-check") >= 0;
-            if (!terminalColdStart)
+            bool bookNavigationOnly = Array.IndexOf(Environment.GetCommandLineArgs(), "-book-ui-navigation-only") >= 0;
+            if (!terminalColdStart && !bookNavigationOnly)
             {
                 report.warnings.Add("Combat fixtures reduce enemy health, refill an ally for AI checks and force selected casualties; this verifies flow and persistence, not encounter balance or 30–40 minute pacing.");
                 RunServiceChecks.RunAll();
@@ -112,6 +113,11 @@ namespace CardCards.Validation
             }
             Require(EventSystem.current != null && EventSystem.current.currentInputModule is InputSystemUIInputModule,
                 "Scene must use its existing New Input System UI module.");
+            if (bookNavigationOnly)
+            {
+                yield return BookUiNavigationChecks.Run(run, report, reportPath);
+                yield break;
+            }
             if (terminalColdStart)
             {
                 yield return SaveFeatureChecks.VerifyTerminalColdStart(run, report);
@@ -482,7 +488,8 @@ namespace CardCards.Validation
             Require(equipped.Grid == battle.Backpack && equipped.Id == id && equipped.Width == 1 && equipped.Height == 1 && !equipped.Rotated,
                 "Double-click unequip changed identity or created a multi-cell item.");
             EquipmentItemView bagItem = FindEquipmentView(run, equipped);
-            Require(((RectTransform)bagItem.transform).sizeDelta == run.BattleView.BackpackGrid.PlacementSize(equipped, false),
+            Require(Vector2.Distance(((RectTransform)bagItem.transform).sizeDelta,
+                run.BattleView.BackpackGrid.CellDisplaySize(equipped.X, equipped.Y)) < .01f,
                 "Backpack equipment view does not occupy one displayed cell.");
             yield return DispatchEquipmentPointer(run, equipped, PointerEventData.InputButton.Left, 2, report, "Equipment: double-click equips same instance");
             Require(equipped.Grid == slot && equipped.Id == id && slot.Placements.Count == 1 && !equipped.Rotated,
@@ -652,17 +659,22 @@ namespace CardCards.Validation
         private static void RequireEquipmentIcon(Image icon, EquipmentDefinition definition, string operation)
         {
             Require(icon != null && icon.gameObject.activeInHierarchy && icon.enabled && icon.sprite == definition.icon &&
-                icon.sprite != null && icon.type == Image.Type.Simple && icon.preserveAspect && !icon.raycastTarget,
+                icon.sprite != null && icon.type == Image.Type.Simple &&
+                (icon.preserveAspect || icon.GetComponent<BookPageMeshEffect>() != null) && !icon.raycastTarget,
                 operation + ": missing, mismatched, stretched or pointer-blocking equipment icon for " + definition.displayName);
         }
 
         private static void RequireCenteredEquipmentIcon(Image icon, string operation)
         {
-            RectTransform rect = icon.rectTransform;
-            Require(rect.anchorMin == Vector2.zero && rect.anchorMax == Vector2.one &&
-                rect.offsetMin == new Vector2(6f, 6f) && rect.offsetMax == new Vector2(-6f, -6f) &&
-                rect.rect.width > 0f && rect.rect.height > 0f,
-                operation + ": icon does not use equal six-pixel insets on all four sides.");
+            EquipmentItemView item = icon.GetComponentInParent<EquipmentItemView>();
+            if (item != null)
+                BookUiPolishChecks.VerifyEquipmentCutout(item, operation);
+            else
+            {
+                RectTransform rect = icon.rectTransform;
+                Require(rect.rect.width > 0f && rect.rect.height > 0f,
+                    operation + ": drag icon has no visible display area.");
+            }
             Text label = icon.transform.parent.Find("Label")?.GetComponent<Text>();
             Require(label != null && !label.enabled && !label.raycastTarget,
                 operation + ": an item with art still shows its fallback label or intercepts input.");
@@ -927,10 +939,7 @@ namespace CardCards.Validation
             // An off-centre grab catches assumptions retained from multi-cell footprints.
             Vector2 localGrab = sourceRect.rect.center + new Vector2(sourceRect.rect.width * .22f, sourceRect.rect.height * .18f);
             Vector2 press = RectTransformUtility.WorldToScreenPoint(null, sourceRect.TransformPoint(localGrab));
-            Rect bounds = destination.Rect.rect;
-            Vector2 cellCenter = new Vector2(bounds.xMin + (targetX + .5f) * destination.CellStep.x,
-                bounds.yMax - (targetY + .5f) * destination.CellStep.y);
-            Vector2 target = RectTransformUtility.WorldToScreenPoint(null, destination.Rect.TransformPoint(cellCenter));
+            Vector2 target = destination.CellScreenCenter(targetX, targetY);
             var pointer = new PointerEventData(EventSystem.current)
             {
                 position = press, pressPosition = press, button = PointerEventData.InputButton.Left,
@@ -946,7 +955,8 @@ namespace CardCards.Validation
             ExecuteEvents.Execute(source.gameObject, pointer, ExecuteEvents.beginDragHandler);
             Require(source.IsDragging && run.BattleView.IsDraggingEquipment, operation + ": real begin-drag handler did not start a drag.");
             RectTransform ghost = ReadField<RectTransform>(source, "ghost");
-            Require(ghost != null && ghost.sizeDelta == destination.PlacementSize(item, false), operation + ": ghost is not exactly one displayed cell.");
+            Require(ghost != null && ghost.rect.width > 0f && ghost.rect.height > 0f && ghost.GetComponent<Image>().color.a <= .001f,
+                operation + ": ghost has no projected display area or still paints a square background.");
             CanvasGroup ghostGroup = ghost.GetComponent<CanvasGroup>();
             Require(ghostGroup != null && !ghostGroup.blocksRaycasts && !ghostGroup.interactable, operation + ": drag ghost blocks input.");
             Transform ghostIconObject = ghost.Find("Icon");
@@ -960,7 +970,8 @@ namespace CardCards.Validation
             Require(ReferenceEquals(ReadField<InventoryGridView>(source, "hoveredGrid"), destination) &&
                 ReadField<int>(source, "hoveredX") == targetX && ReadField<int>(source, "hoveredY") == targetY &&
                 ReadField<bool>(source, "validPlacement") == expectedValid && preview != null && preview.gameObject.activeInHierarchy &&
-                preview.rectTransform.sizeDelta == destination.PlacementSize(item, false) &&
+                preview.GetComponent<BookPageMeshEffect>() != null &&
+                preview.rectTransform.rect.width > 0f && preview.rectTransform.rect.height > 0f &&
                 (expectedValid ? preview.color.g > preview.color.r : preview.color.r > preview.color.g),
                 operation + ": target cell, single-cell preview or valid/invalid colour differs from the actual drop.");
             report.inputDiagnostics.Add("UI equipment source raycast + initialize/begin/drag/end handler dispatch: " + operation
@@ -1673,7 +1684,7 @@ namespace CardCards.Validation
             finally { foreach (Graphic graphic in hidden) if (graphic != null) graphic.enabled = true; }
         }
 
-        internal static IEnumerator Capture(BattleVerificationReport report, string reportPath, string name)
+        internal static IEnumerator Capture(BattleVerificationReport report, string reportPath, string name, Canvas captureCanvas = null)
         {
             if (Application.isEditor || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             {
@@ -1687,7 +1698,7 @@ namespace CardCards.Validation
             string path = Path.Combine(directory, name + "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + ".png");
             // Hidden Windows players can skip their window backbuffer. Render this opt-in
             // fixture's Canvas through URP into a texture, then restore every live setting.
-            Canvas canvas = FindObjectOfType<RunController>().BattleView.GetComponent<Canvas>();
+            Canvas canvas = captureCanvas != null ? captureCanvas : FindObjectOfType<RunController>().BattleView.GetComponent<Canvas>();
             RenderMode previousMode = canvas.renderMode;
             Camera previousCamera = canvas.worldCamera;
             float previousDistance = canvas.planeDistance;

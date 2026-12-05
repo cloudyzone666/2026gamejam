@@ -38,9 +38,16 @@ namespace CardCards.Run
         public bool IsConfirmationOpen => confirmationOpen;
         public bool IsMenuOpen => controller != null && (controller.IsAtTitle || controller.IsPaused || confirmationOpen);
 
+        public void ApplyNavigationLayout()
+        {
+            // Keep the serialized reference for existing scenes; Esc still opens/closes the same menu.
+            if (pauseButton != null) pauseButton.gameObject.SetActive(false);
+        }
+
         public void Initialize(RunController owner)
         {
             controller = owner;
+            ApplyNavigationLayout();
             foreach (Text label in GetComponentsInChildren<Text>(true))
             {
                 label.font = BattleView.GetInterfaceFont();
@@ -77,7 +84,7 @@ namespace CardCards.Run
             saveAndReturn.interactable = !controller.HasPendingSave;
             saveAndQuit.interactable = !controller.HasPendingSave;
             confirmNewRun.interactable = !controller.HasPendingSave;
-            pauseButton.gameObject.SetActive(!controller.IsAtTitle && !controller.IsPaused && !confirmationOpen);
+            ApplyNavigationLayout();
             retrySave.gameObject.SetActive(controller.HasPendingSave && !confirmationOpen);
             titleSummary.text = controller.SaveSummary;
             pauseSummary.text = controller.SaveSummary;

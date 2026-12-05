@@ -62,9 +62,20 @@ namespace CardCards.Run
         public bool RewardsVisible => rewardPanel != null && rewardPanel.activeSelf;
         public bool RecruitmentVisible => recruitPanel != null && recruitPanel.activeSelf;
 
+        public void ApplyNavigationLayout()
+        {
+            if (viewMapButton == null) return;
+            RectTransform rect = (RectTransform)viewMapButton.transform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = new Vector2(200f, -20f);
+            rect.sizeDelta = new Vector2(130f, 34f);
+        }
+
         public void Initialize(RunController owner)
         {
             controller = owner;
+            ApplyNavigationLayout();
             foreach (string name in new[] { "RunHeaderBacking", "MessageBacking" })
             {
                 Transform backing = transform.Find(name);
